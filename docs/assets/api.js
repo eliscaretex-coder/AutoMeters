@@ -49,7 +49,8 @@ export const dailyUsage = ({ fromDay, ids }) =>
 
 export const channelUsage = ({ ids, since, until, limit = 300, offset = 0 }) =>
   get('channel_usage', {
-    select: 'reading_id,created_at,device_id,channel,litres,pulses,used_l',
+    // '*' so the page also works before the since_at column exists (older SQL)
+    select: '*',
     device_id: inIds(ids),
     created_at: since ? `gte.${since}` : undefined,
     and: until ? `(created_at.lt.${until})` : undefined,
