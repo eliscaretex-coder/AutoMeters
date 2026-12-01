@@ -325,12 +325,21 @@ async function loadDay() {
     const isToday = day === todayKey();
     const endT = isToday ? minuteOf(new Date().toISOString()) : 1440;
     const ordered = [...mine].sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+    // A reading is stored only when the totals change, so a row says "this water
+    // was used between since_at (last send with the old totals) and created_at":
+    // keep the line flat until since_at.
+    const dayStart = dayStartMs(day);
     const lineSeries = channels.map((c) => {
       const points = [{ t: 0, v: 0 }];
       let acc = 0;
       for (const r of ordered) {
         if (r.channel !== c) continue;
-        acc += Number(r.used_l) || 0;
+        const used = Number(r.used_l) || 0;
+        if (used && r.since_at && new Date(r.since_at).getTime() > dayStart) {
+          const t0 = minuteOf(r.since_at);
+          if (t0 > points[points.length - 1].t) points.push({ t: t0, v: acc });
+        }
+        acc += used;
         points.push({ t: minuteOf(r.created_at), v: acc });
       }
       points.push({ t: endT, v: acc });
@@ -342,10 +351,9 @@ async function loadDay() {
     loadRun(day, ids);
 
     const sums = Object.fromEntries(channels.map((c) => [c, hours.reduce((a, r) => a + r[c], 0)]));
-    const readings = new Set(mine.map((r) => r.reading_id)).size;
     $('day-total').textContent = `${fmtDay(day)}: ${fmtL(sumOf(sums))}` +
       (channels.length > 1 ? ` (${channels.map((c) => `${c.toLowerCase()} ${fmtL(sums[c])}`).join(', ')})` : '') +
-      ` · ${readings} reading${readings === 1 ? '' : 's'}. The lines show the litres used since midnight; each step is a reading sent by the meter.`;
+      '. The lines show the litres used since midnight; each step is a reading sent by the meter.';
 
     const multi = channels.length > 1;
     const used = hours.filter((r) => channels.some((c) => r[c] > 0));
