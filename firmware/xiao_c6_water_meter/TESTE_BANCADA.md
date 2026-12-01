@@ -152,3 +152,17 @@ a padrão `watermeter` é a mesma da rede de SETUP.
 - **Alcance:** o ESP-NOW tem o alcance de um Wi-Fi comum. Teste com as placas perto e depois
   vá afastando. Caixa metálica e paredes grossas reduzem muito o sinal. Se uma máquina ficar
   longe, a XIAO tem um conector U.FL para antena externa.
+
+## 10. Depois de reiniciar o Atom
+
+- O Atom (firmware 2.6.0 ou mais novo) guarda a lista de XIAOs na memória. Depois de reiniciar,
+  cada XIAO continua na lista, em cinza com **wait**, até mandar de novo.
+- Uma XIAO em **Always on** manda "ainda estou aqui" a cada minuto: volta em até 1 minuto, sem
+  precisar resetar a XIAO.
+- Uma XIAO em **Battery** dorme entre os envios: só volta no próximo envio programado (campo
+  "Send every", 15 min por padrão). A coluna **Power** da tabela do Atom mostra o modo de cada
+  uma; no visor, a página da máquina mostra **batt** no canto.
+- Para passar uma XIAO para **Always on** sem abrir a máquina: na página do Atom clique em
+  **Open setup** nela, conecte na rede `WaterMeter-XXXX`, abra `http://192.168.4.1/`, escolha
+  **Always on** em Power mode e salve.
+- Uma XIAO que foi retirada de vez sai da lista com o botão **Forget**.
