@@ -47,7 +47,9 @@ A dry relay contact that closes while the machine runs goes straight between **D
 of the XIAO (internal pull-up, no external voltage: the pins take 3.3 V at most). The XIAO sends
 each start and stop at once; the web page shows the periods in **During the day**. XIAOs fed
 from the machine's 5 V (Power mode "Always on") say "still here" to the Atom every minute, so a
-machine switched off at the wall shows as **Switched off**. Run
+machine switched off at the wall shows as **Switched off**, and after an Atom restart they are back on
+its screen within a minute (the Atom also remembers its readers, so they show as "wait" meanwhile;
+"Battery" readers come back at their next send). Run
 `supabase/migrations/20261127000000_machine_running.sql` once in the SQL Editor for this.
 
 ## 2. Supabase (once only, shared by all machines)

@@ -53,7 +53,7 @@
 #include <freertos/queue.h>
 #include "supabase_roots.h"
 
-#define FW_VERSION "2.5.0"
+#define FW_VERSION "2.6.0"
 
 // ----------------------------------------------------------------------------
 // Supabase project, publishable key and ingest token
@@ -417,6 +417,8 @@ struct NodeInfo {
   uint64_t pulses[LINK_MAX_CH];
   float lpp[LINK_MAX_CH];
   char status[24];
+  bool heard;         // heard since this Atom started (false = remembered from flash, waiting for it)
+  uint8_t power;      // 0 = battery (sends every few minutes), 1 = always on (sends every minute)
 };
 
 static const int MAX_NODES = 24;
@@ -432,6 +434,89 @@ static String macStr(const uint8_t *m) {
   char b[18];
   snprintf(b, sizeof b, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
   return b;
+}
+
+// The reader list is kept in flash, so after the Atom restarts its readers are
+// still listed ("waiting") until each one sends again. Only what does not change
+// at every reading is saved (name, inlets, power mode), and only when it changes.
+struct __attribute__((packed)) SavedNode {
+  uint8_t mac[6];
+  char machine[33];
+  uint8_t power;
+  uint8_t ver;
+  uint8_t nch;
+  uint8_t enabled[LINK_MAX_CH];
+  char chName[LINK_MAX_CH][9];
+  float lpp[LINK_MAX_CH];
+};
+static const uint8_t NODES_SAVE_VERSION = 1;
+static volatile bool nodesDirty = false;   // the saved list is out of date
+
+static void loadNodes() {
+  SavedNode saved[MAX_NODES];
+  prefs.begin("nodes", true);
+  size_t len = prefs.getBytesLength("list");
+  bool ok = prefs.getUChar("v", 0) == NODES_SAVE_VERSION && len && len <= sizeof saved && len % sizeof(SavedNode) == 0 &&
+            prefs.getBytes("list", saved, len) == len;
+  prefs.end();
+  if (!ok) return;
+  int count = len / sizeof(SavedNode);
+  portENTER_CRITICAL(&nodesMux);
+  for (int i = 0; i < count && i < MAX_NODES; i++) {
+    NodeInfo &n = nodes[i];
+    memset(&n, 0, sizeof n);
+    n.used = true;
+    n.heard = false;  // not "switched off": run has no LINK_KEEPALIVE until it is heard
+    memcpy(n.mac, saved[i].mac, 6);
+    memcpy(n.machine, saved[i].machine, sizeof n.machine);
+    n.machine[sizeof n.machine - 1] = 0;
+    n.power = saved[i].power;
+    n.ver = saved[i].ver;
+    n.nch = saved[i].nch > LINK_MAX_CH ? LINK_MAX_CH : saved[i].nch;
+    for (int c = 0; c < LINK_MAX_CH; c++) {
+      n.enabled[c] = saved[i].enabled[c];
+      memcpy(n.chName[c], saved[i].chName[c], 9);
+      n.chName[c][8] = 0;
+      n.lpp[c] = saved[i].lpp[c];
+    }
+    strncpy(n.status, "waiting", sizeof n.status - 1);
+  }
+  portEXIT_CRITICAL(&nodesMux);
+  Serial.printf("Reader list: %d reader(s) remembered, waiting for them to send\n", count);
+}
+
+// Called by the sender task (flash writes are slow: not in the radio task)
+static void saveNodesIfDirty() {
+  static uint32_t lastSave = 0;
+  if (!nodesDirty || millis() - lastSave < 5000) return;
+  lastSave = millis();
+  SavedNode saved[MAX_NODES];
+  int count = 0;
+  memset(saved, 0, sizeof saved);
+  portENTER_CRITICAL(&nodesMux);
+  nodesDirty = false;
+  for (int i = 0; i < MAX_NODES; i++) {
+    const NodeInfo &n = nodes[i];
+    if (!n.used) continue;
+    SavedNode &s = saved[count++];
+    memcpy(s.mac, n.mac, 6);
+    memcpy(s.machine, n.machine, sizeof s.machine);
+    s.power = n.power;
+    s.ver = n.ver;
+    s.nch = n.nch;
+    for (int c = 0; c < LINK_MAX_CH; c++) {
+      s.enabled[c] = n.enabled[c];
+      memcpy(s.chName[c], n.chName[c], 9);
+      s.lpp[c] = n.lpp[c];
+    }
+  }
+  portEXIT_CRITICAL(&nodesMux);
+  prefs.begin("nodes", false);
+  if (count) prefs.putBytes("list", saved, count * sizeof(SavedNode));
+  else prefs.remove("list");
+  prefs.putUChar("v", NODES_SAVE_VERSION);
+  prefs.end();
+  Serial.printf("Reader list saved (%d reader(s))\n", count);
 }
 
 #if ESP_IDF_VERSION_MAJOR >= 5
@@ -560,7 +645,16 @@ static void gatewayTask(void *) {
       n.offReported = false;
       n.offK = 0;
     }
+    // Name, inlets or power mode new / changed: save the list again
+    bool changed = !n.used || n.power != it.r.power || n.ver != it.ver || n.nch != it.r.nch ||
+                   strncmp(n.machine, it.r.machine, sizeof n.machine) != 0;
+    for (int c = 0; c < it.r.nch && !changed; c++)
+      changed = n.enabled[c] != it.r.ch[c].enabled || strncmp(n.chName[c], it.r.ch[c].name, 8) != 0 || n.lpp[c] != it.r.ch[c].lpp;
+    if (changed) nodesDirty = true;
+    if (!n.heard && n.used) n.status[0] = 0;  // was "waiting" (remembered from before the restart)
     n.used = true;
+    n.heard = true;
+    n.power = it.r.power;
     memcpy(n.mac, it.mac, 6);
     strncpy(n.machine, it.r.machine, sizeof n.machine);
     n.boot = it.r.boot;
@@ -914,6 +1008,7 @@ static void sendTask(void *) {
     } else {
       connectedAt = 0;
     }
+    saveNodesIfDirty();
     vTaskDelay(pdMS_TO_TICKS(500));
   }
 }
@@ -987,7 +1082,7 @@ static void handleRoot() {
     if (!gatewayRunning) h += "<div class='muted'>Starts when the Atom is on the Wi-Fi.</div>";
     else h += "<div class='muted'>Listening on channel " + String(WiFi.channel()) + " &middot; " + String(gwReceived) + " readings received" +
               (gwBadKey ? " &middot; " + String(gwBadKey) + " with a different network key" : String("")) + "</div>";
-    h += "<table><tr><th>Reader</th><th>Last heard</th><th>Signal</th><th>Battery</th><th>Pulses</th><th>Machine</th><th>Supabase</th></tr>";
+    h += "<table><tr><th>Reader</th><th>Last heard</th><th>Power</th><th>Signal</th><th>Battery</th><th>Pulses</th><th>Machine</th><th>Supabase</th></tr>";
     int shown = 0;
     for (int i = 0; i < MAX_NODES; i++) {
       NodeInfo n;
@@ -1006,18 +1101,26 @@ static void handleRoot() {
       char machine[34];
       strncpy(machine, n.machine, sizeof machine);
       machine[33] = 0;
-      h += "<tr><td>" + esc(machine) + "<br><span class='muted'>" + macStr(n.mac) + "</span></td><td>" +
-           (ago < 120 ? String(ago) + " s ago" : String(ago / 60) + " min ago") + "</td><td>" + String(n.rssi) + " dBm</td><td>" +
-           (n.battMv > 2000 ? String(n.battMv / 1000.0f, 2) + " V" : String("-")) + "</td><td>" + pulses + "</td><td>" +
+      // Battery mode: the reader sleeps and is only heard at its next send ("Send every" on its page)
+      String power = n.power == 1 ? String("always on<br><span class='muted'>every minute</span>")
+                                  : String("<b>battery</b><br><span class='muted'>only at its next send</span>");
+      String heard = !n.heard ? String("<b>not yet</b><br><span class='muted'>since the Atom restarted</span>")
+                     : ago < 120 ? String(ago) + " s ago" : String(ago / 60) + " min ago";
+      h += "<tr><td>" + esc(machine) + "<br><span class='muted'>" + macStr(n.mac) + "</span></td><td>" + heard + "</td><td>" + power + "</td><td>" +
+           (n.heard ? String(n.rssi) + " dBm" : String("-")) + "</td><td>" +
+           (n.heard && n.battMv > 2000 ? String(n.battMv / 1000.0f, 2) + " V" : String("-")) + "</td><td>" + (n.heard ? pulses : String("-")) + "</td><td>" +
            (n.offReported ? String("<b>switched off</b>") :
             (n.run & LINK_RUN_IN_USE) ? String((n.run & LINK_RUN_ACTIVE) ? "<b>running</b>" : "stopped") : String("-")) +
            "</td><td>" + esc(String(n.status)) +
            (n.ver >= LINK_VERSION ? "<form method='post' action='/reader-setup' style='margin:0'><input type='hidden' name='mac' value='" + macStr(n.mac) +
                     "'><button type='submit' style='padding:4px 8px;font-size:12px;margin-top:4px'>" +
                     (n.cmdPending ? String("Waiting...") : String("Open setup")) + "</button></form>" : String("")) +
+           "<form method='post' action='/reader-forget' style='margin:0' onsubmit=\"return confirm('Remove this reader from the list? It comes back if it sends again.')\">"
+           "<input type='hidden' name='mac' value='" + macStr(n.mac) +
+           "'><button type='submit' style='padding:4px 8px;font-size:12px;margin-top:4px;background:#666'>Forget</button></form>"
            "</td></tr>";
     }
-    if (!shown) h += "<tr><td colspan='7' class='muted'>None yet. Press BOOT on a reader to make it send.</td></tr>";
+    if (!shown) h += "<tr><td colspan='8' class='muted'>None yet. Press BOOT on a reader to make it send.</td></tr>";
     h += "</table>";
   }
 
@@ -1162,6 +1265,23 @@ static void handleExit() {
   ESP.restart();
 }
 
+// Remove a reader from the list (a reader that was taken away). It comes back if it sends again.
+static void handleReaderForget() {
+  if (!checkAuth()) return;
+  String mac = server.arg("mac");
+  bool found = false;
+  portENTER_CRITICAL(&nodesMux);
+  for (int i = 0; i < MAX_NODES; i++)
+    if (nodes[i].used && macStr(nodes[i].mac) == mac) {
+      memset(&nodes[i], 0, sizeof nodes[i]);
+      found = true;
+    }
+  if (found) nodesDirty = true;
+  portEXIT_CRITICAL(&nodesMux);
+  server.sendHeader("Location", "/");
+  server.send(303);
+}
+
 // A reader opens its SETUP Wi-Fi (to update its firmware) at its next send
 static void handleReaderSetup() {
   if (!checkAuth()) return;
@@ -1238,6 +1358,7 @@ static void handleUpdateDone() {
 static void setupServer() {
   server.on("/", HTTP_GET, handleRoot);
   server.on("/reader-setup", HTTP_POST, handleReaderSetup);
+  server.on("/reader-forget", HTTP_POST, handleReaderForget);
   server.on("/update", HTTP_GET, handleUpdatePage);
   server.on("/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
   server.on("/save", HTTP_POST, handleSave);
@@ -1271,6 +1392,7 @@ static String fmtLitres(double l) {
 // One inlet row, 28 px high:
 //   [C]  week          1234 L     <- litres used this week (Mon-Sun)
 //        tot 45678 L   0045678    <- total litres | counter (compare with the 7111)
+static const char *g_inletOffText = "off";  // what a row without counts says ("wait" for a reader not heard yet)
 static void drawInletRow(int y, int c, bool en, bool weekOk, double weekL, double totalL, uint64_t pulses, bool flash) {
   canvas.fillRoundRect(0, y, 18, 28, 3, en ? chColor[c] : 0x4208);
   canvas.setFont(&fonts::Font2);
@@ -1281,7 +1403,7 @@ static void drawInletRow(int y, int c, bool en, bool weekOk, double weekL, doubl
   if (!en) {
     canvas.setTextDatum(MR_DATUM);
     canvas.setTextColor(0x8410);
-    canvas.drawString("off", 126, y + 14);
+    canvas.drawString(g_inletOffText, 126, y + 14);
     canvas.setTextDatum(TL_DATUM);
     return;
   }
@@ -1360,14 +1482,15 @@ static void drawGateway() {
         else weekOk = false;
       }
       String right = weekOk ? fmtLitres(week) : String("--");
+      if (!list[i].heard) { right = "wait"; late = false; }  // remembered from before the restart, not heard yet
       String nm = name;
-      canvas.setTextColor(late ? TFT_ORANGE : TFT_WHITE);
+      canvas.setTextColor(!list[i].heard ? 0x8410 : late ? TFT_ORANGE : TFT_WHITE);
       while (nm.length() > 1 && canvas.textWidth(nm) + canvas.textWidth(right) > 112) nm.remove(nm.length() - 1);
       // Green dot = machine running now
       if ((list[i].run & LINK_RUN_ACTIVE) && !late) canvas.fillCircle(3, y + 3, 2, TFT_GREEN);
       canvas.drawString(nm, 8, y);
       canvas.setTextDatum(TR_DATUM);
-      canvas.setTextColor(late ? TFT_ORANGE : 0xAD55);
+      canvas.setTextColor(!list[i].heard ? 0x8410 : late ? TFT_ORANGE : 0xAD55);
       canvas.drawString(right, 126, y);
       canvas.setTextDatum(TL_DATUM);
     }
@@ -1386,18 +1509,20 @@ static void drawGateway() {
     canvas.drawString(String(gwPage) + "/" + String(n), 126, 0);
     canvas.drawFastHLine(0, 17, 128, 0x4208);
     String mac = macStr(m.mac);
+    g_inletOffText = m.heard ? "off" : "wait";
     for (int c = 0; c < NUM_CH; c++) {
-      bool en = c < m.nch && m.enabled[c];
+      bool en = c < m.nch && m.enabled[c] && m.heard;  // not heard since the restart: no counts yet
       double w = 0;
       bool wOk = en && weekLitres(mac, m.chName[c], m.pulses[c], m.lpp[c], w);
       drawInletRow(21 + c * 30, c, en, wOk, w, en ? (double)m.pulses[c] * m.lpp[c] : 0, en ? m.pulses[c] : 0, false);
     }
+    g_inletOffText = "off";
     canvas.setTextDatum(TL_DATUM);
     canvas.drawFastHLine(0, 112, 128, 0x4208);
     canvas.setFont(&fonts::Font0);
     uint32_t ago = (millis() - m.lastSeenMs) / 60000;
-    String foot = ago < 60 ? String(ago) + " min ago" : String(ago / 60) + " h ago";
-    canvas.setTextColor(ago > 2UL * cfg.intervalMin + 5 ? TFT_ORANGE : TFT_GREENYELLOW);
+    String foot = !m.heard ? String("waiting") : ago < 60 ? String(ago) + " min ago" : String(ago / 60) + " h ago";
+    canvas.setTextColor(!m.heard ? 0x8410 : ago > 2UL * cfg.intervalMin + 5 ? TFT_ORANGE : TFT_GREENYELLOW);
     canvas.drawString(foot, 2, 117);
     if (m.offReported || (m.run & LINK_RUN_IN_USE)) {
       canvas.setTextDatum(TC_DATUM);
@@ -1408,7 +1533,8 @@ static void drawGateway() {
     }
     canvas.setTextColor(0x8410);
     canvas.setTextDatum(TR_DATUM);
-    canvas.drawString(m.battMv > 2000 ? String(m.battMv / 1000.0f, 2) + " V" : String(m.rssi) + " dBm", 126, 117);
+    canvas.drawString(m.power != 1 ? String("batt") : !m.heard ? String("") :
+                      m.battMv > 2000 ? String(m.battMv / 1000.0f, 2) + " V" : String(m.rssi) + " dBm", 126, 117);
     canvas.setTextDatum(TL_DATUM);
     canvas.pushSprite(0, 0);
     return;
@@ -1539,6 +1665,7 @@ void setup() {
 
   bootId = esp_random();
   loadConfig();
+  if (cfg.gateway) loadNodes();
   loadCounts();
   setupCounting();
 
