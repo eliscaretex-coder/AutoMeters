@@ -1,5 +1,6 @@
 import { TIME_ZONE, OFFLINE_AFTER_MIN } from './config.js';
 import * as api from './api.js';
+import * as auth from './auth.js';
 import { renderStackedBars, renderDayLines } from './chart.js';
 
 // Known meter inputs, in a fixed order with fixed colors (same as the Atom screen).
@@ -449,6 +450,7 @@ async function load() {
     notice('This page is not connected yet. Put the Supabase publishable key in <code>docs/assets/config.js</code>.');
     return;
   }
+  if (!auth.isSignedIn()) { showAuth(); return; }
   try {
     state.devices = await api.listDevices();
     fillSelect();
@@ -476,6 +478,7 @@ async function load() {
     $('updated').textContent = dtFmt.format(new Date());
   } catch (err) {
     console.error(err);
+    if (!auth.isSignedIn()) { showAuth('Your session ended. Please sign in again.'); return; }
     notice(`Could not load the readings (${esc(err.message)}). Check the key in <code>config.js</code> and that the SQL setup was run.`);
   }
 }
@@ -547,5 +550,106 @@ window.addEventListener('resize', () => {
     if (state.dayArgs) renderDayLines($('day-chart'), state.dayArgs);
   }, 200);
 });
-setInterval(load, 5 * 60 * 1000);
-load();
+
+// ---------------------------------------------------------------------------
+// Login
+// ---------------------------------------------------------------------------
+function authMsg(id, text, ok = false) {
+  $(id).hidden = !text;
+  $(id).textContent = text || '';
+  $(id).classList.toggle('ok', ok);
+}
+
+function showApp() {
+  $('auth').hidden = true;
+  $('app').hidden = false;
+  $('app-footer').hidden = false;
+  $('user-bar').hidden = false;
+  $('user-email').textContent = auth.email();
+}
+
+function showAuth(message, passwordStep = false) {
+  $('app').hidden = true;
+  $('app-footer').hidden = true;
+  $('user-bar').hidden = !passwordStep;
+  $('auth').hidden = false;
+  $('login-form').hidden = passwordStep;
+  $('password-form').hidden = !passwordStep;
+  if (passwordStep) {
+    $('pw-email').textContent = auth.email() || 'your e-mail';
+    authMsg('pw-msg', message);
+    $('new-password').focus();
+  } else {
+    authMsg('login-msg', message);
+    $('login-email').focus();
+  }
+}
+
+$('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = e.submitter || $('login-form').querySelector('button[type=submit]');
+  btn.disabled = true;
+  authMsg('login-msg', '');
+  try {
+    await auth.signIn($('login-email').value.trim(), $('login-password').value);
+    $('login-password').value = '';
+    showApp();
+    load();
+  } catch (err) {
+    authMsg('login-msg', err.status === 400 ? 'Wrong e-mail or password.' : `Could not sign in (${err.message}).`);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('forgot').addEventListener('click', async () => {
+  const email = $('login-email').value.trim();
+  if (!email) { authMsg('login-msg', 'Type your e-mail above first, then click "Forgot password?" again.'); return; }
+  try {
+    await auth.sendReset(email);
+    authMsg('login-msg', 'If that e-mail has an account, a link to choose a new password is on its way.', true);
+  } catch (err) {
+    authMsg('login-msg', `Could not send the e-mail (${err.message}).`);
+  }
+});
+
+$('password-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pw = $('new-password').value;
+  if (pw !== $('new-password-2').value) { authMsg('pw-msg', 'The two passwords are different.'); return; }
+  const btn = $('password-form').querySelector('button[type=submit]');
+  btn.disabled = true;
+  try {
+    await auth.setPassword(pw);
+    $('new-password').value = $('new-password-2').value = '';
+    showApp();
+    load();
+  } catch (err) {
+    authMsg('pw-msg', `Could not save the password (${err.message}).`);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('sign-out').addEventListener('click', async () => {
+  await auth.signOut();
+});
+
+// Signed out anywhere (button, expired session): hide the data straight away.
+auth.onChange((s) => {
+  if (!s) {
+    state.devices = [];
+    ['devices', 'summary', 'chart', 'daily-table', 'day-chart', 'day-table', 'weekly', 'recent'].forEach((id) => { $(id).innerHTML = ''; });
+    showAuth();
+  }
+});
+
+// Start: an invite or password-reset link first asks for a new password.
+const link = auth.takeLinkSession();
+if (link?.error) showAuth(`That link did not work (${link.error}). Ask for a new one or use "Forgot password?".`);
+else if (link && (link.type === 'invite' || link.type === 'recovery')) showAuth('', true);
+else if (auth.isSignedIn()) { showApp(); load(); }
+else showAuth();
+
+setInterval(() => { if (auth.isSignedIn() && !$('app').hidden) load(); }, 5 * 60 * 1000);
+

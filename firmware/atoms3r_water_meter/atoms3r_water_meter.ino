@@ -53,7 +53,7 @@
 #include <freertos/queue.h>
 #include "supabase_roots.h"
 
-#define FW_VERSION "2.6.0"
+#define FW_VERSION "2.7.0"
 
 // ----------------------------------------------------------------------------
 // Supabase project, publishable key and ingest token
@@ -848,11 +848,55 @@ static int weekSlot(const char *mac, const char *ch) {
   return i * LINK_MAX_CH + w.nch++;
 }
 
-static bool fetchWeek() {
-  char mon[11];
-  if (!mondayKey(mon)) return false;
+// This week's totals from device_week() (checks the ingest token: the data
+// itself is readable only by logged-in users). Returns 1 = loaded, 0 = failed,
+// -1 = the function does not exist yet (older SQL: use the old way).
+static int fetchWeekRpc(const char *mon) {
+  if (cfg.url.isEmpty() || cfg.key.isEmpty() || cfg.token.isEmpty()) return 0;
+  String url = cfg.url;
+  while (url.endsWith("/")) url.remove(url.length() - 1);
+  url += "/rest/v1/rpc/device_week";
+  JsonDocument req;
+  req["p_token"] = cfg.token;
+  req["p_from"] = mon;
+  String body;
+  serializeJson(req, body);
+
+  WiFiClientSecure client;
+  client.setCACert(SUPABASE_ROOT_CAS);
+  HTTPClient http;
+  http.setTimeout(20000);
+  if (!http.begin(client, url)) return 0;
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("Accept", "application/json");
+  http.addHeader("apikey", cfg.key);
+  if (cfg.key.startsWith("eyJ")) http.addHeader("Authorization", "Bearer " + cfg.key);
+  int code = http.POST(body);
+  JsonDocument doc;
+  bool ok = code == 200 && !deserializeJson(doc, http.getString()) && doc.is<JsonArray>();
+  if (code != 200) Serial.printf("Week fetch: HTTP %d from device_week\n", code);
+  http.end();
+  if (code == 404) return -1;
+  if (!ok) return 0;
+
   WeekInfo *tmp = weekTmp;
-  weekTmpCount = 0;
+  for (JsonObject r : doc.as<JsonArray>()) {
+    const char *mac = r["mac"] | "";
+    if (!*mac) continue;
+    int s = weekSlot(mac, r["channel"] | "Water");
+    if (s < 0) continue;
+    tmp[s / LINK_MAX_CH].litres[s % LINK_MAX_CH] += r["used_l"].as<double>();
+    if (!r["pulses"].isNull()) {
+      tmp[s / LINK_MAX_CH].pulses[s % LINK_MAX_CH] = r["pulses"].as<unsigned long long>();
+      tmp[s / LINK_MAX_CH].hasPulses[s % LINK_MAX_CH] = true;
+    }
+  }
+  return 1;
+}
+
+// Older SQL (before the login-only file): read the views with the publishable key.
+static bool fetchWeekViews(const char *mon) {
+  WeekInfo *tmp = weekTmp;
 
   // device id -> MAC
   JsonDocument devs;
@@ -880,9 +924,23 @@ static bool fetchWeek() {
     tmp[s / LINK_MAX_CH].pulses[s % LINK_MAX_CH] = r["pulses"].as<unsigned long long>();
     tmp[s / LINK_MAX_CH].hasPulses[s % LINK_MAX_CH] = true;
   }
+  return true;
+}
+
+static bool fetchWeek() {
+  char mon[11];
+  if (!mondayKey(mon)) return false;
+  weekTmpCount = 0;
+  int r = fetchWeekRpc(mon);
+  if (r < 0) {
+    weekTmpCount = 0;
+    if (!fetchWeekViews(mon)) return false;
+  } else if (r == 0) {
+    return false;
+  }
 
   portENTER_CRITICAL(&weekMux);
-  memcpy(weekInfo, tmp, sizeof(WeekInfo) * weekTmpCount);
+  memcpy(weekInfo, weekTmp, sizeof(WeekInfo) * weekTmpCount);
   weekCount = weekTmpCount;
   memcpy(weekStart, mon, sizeof weekStart);
   portEXIT_CRITICAL(&weekMux);

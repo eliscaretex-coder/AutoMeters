@@ -124,6 +124,8 @@ update devices set kind = 'boiler', sort_order = 50 where name = 'Boiler';
 
 ### Web page
 
+The page asks for an e-mail and password first. Accounts are made in Supabase: **Authentication > Users > Add user** (see README, "Setting up"). "Forgot password?" on the login form e-mails a link to choose a new one.
+
 The page in `docs/` shows every meter grouped by type (washing machines, boiler, canteen) with its totals and today's usage, a daily chart for 7/30/90 days (all washing machines together, or any single meter: click its card) and the latest readings. **Download CSV** gives the readings of the chosen period, one row per meter input, ready for a pivot table in Excel. It refreshes every 5 minutes.
 
 ---
