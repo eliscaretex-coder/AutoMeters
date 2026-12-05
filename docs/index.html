@@ -79,6 +79,12 @@
     <section aria-labelledby="weekly-title" class="panel">
       <h2 id="weekly-title">Weekly usage (Monday to Sunday)</h2>
       <div id="weekly" class="table-wrap"></div>
+      <div class="week-csv">
+        <label>Week <select id="csv-week"></select></label>
+        <button type="button" id="csv-week-btn" class="ghost">Download week CSV</button>
+        <span id="csv-week-msg" class="muted small" role="status"></span>
+      </div>
+      <p class="muted small">The week CSV has every meter and inlet: for each day and for the whole week, the value at the start and at the end and the usage, in litres, m³ and as the counter (7111).</p>
     </section>
 
     <section aria-labelledby="h-recent" class="panel">
@@ -92,5 +98,6 @@
   </footer>
 
   <script type="module" src="assets/app.js"></script>
+  <script type="module" src="assets/weekcsv.js"></script>
 </body>
 </html>

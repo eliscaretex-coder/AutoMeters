@@ -74,3 +74,25 @@ export const machinePeriods = ({ ids, since, until }) =>
 // The period each machine is in now (one row per device that has the running input).
 export const currentRun = () =>
   get('machine_periods', { select: 'device_id,state,started_at', ended_at: 'is.null' });
+
+// Every reading per meter input in [since, until) (ISO times), oldest first,
+// with the usage since the previous reading (used_l). For the weekly CSV.
+export const readingsBetween = ({ ids, since, until }) =>
+  getAll('channel_usage', {
+    select: 'reading_id,created_at,device_id,channel,litres,pulses,used_l',
+    device_id: inIds(ids),
+    created_at: `gte.${since}`,
+    and: `(created_at.lt.${until})`,
+    order: 'created_at.asc,reading_id.asc',
+  });
+
+// The last reading of one meter input before an ISO time (or undefined).
+export const lastReadingBefore = async ({ deviceId, channel, before }) =>
+  (await get('reading_channels', {
+    select: 'created_at,litres,pulses',
+    device_id: `eq.${deviceId}`,
+    channel: `eq.${channel}`,
+    created_at: `lt.${before}`,
+    order: 'created_at.desc,reading_id.desc',
+    limit: 1,
+  }))[0];

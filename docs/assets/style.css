@@ -151,6 +151,7 @@ details.run-list summary { cursor: pointer; color: var(--accent); font-size: 13p
 .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 8px; }
 .panel-head h2 { margin: 0; }
 .panel-head .link { margin-left: auto; }
+.week-csv { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 12px; }
 .legend { display: flex; gap: 14px; font-size: 13px; color: var(--ink-2); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .chart { position: relative; width: 100%; min-height: 260px; }
