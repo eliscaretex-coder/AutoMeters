@@ -11,12 +11,38 @@
 <body>
   <header class="top">
     <div class="wrap">
-      <h1>AutoMeters</h1>
-      <p class="sub">Water usage: washing machines, boiler and canteen</p>
+      <div>
+        <h1>AutoMeters</h1>
+        <p class="sub">Water usage: washing machines, boiler and canteen</p>
+      </div>
+      <div id="user-bar" class="user-bar small" hidden>
+        <span id="user-email" class="muted"></span>
+        <button type="button" id="sign-out" class="ghost">Sign out</button>
+      </div>
     </div>
   </header>
 
-  <main class="wrap">
+  <div id="auth" class="wrap" hidden>
+    <form id="login-form" class="auth-card" autocomplete="on">
+      <h2>Sign in</h2>
+      <p class="muted small">Use the e-mail and password you were given.</p>
+      <label>E-mail <input id="login-email" type="email" autocomplete="username" required></label>
+      <label>Password <input id="login-password" type="password" autocomplete="current-password" required></label>
+      <p id="login-msg" class="auth-msg" role="alert" hidden></p>
+      <button type="submit" class="primary">Sign in</button>
+      <button type="button" id="forgot" class="link">Forgot password?</button>
+    </form>
+    <form id="password-form" class="auth-card" hidden>
+      <h2>Choose your password</h2>
+      <p class="muted small">At least 8 characters. You will use it with <span id="pw-email"></span> to sign in.</p>
+      <label>New password <input id="new-password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label>Repeat it <input id="new-password-2" type="password" autocomplete="new-password" minlength="8" required></label>
+      <p id="pw-msg" class="auth-msg" role="alert" hidden></p>
+      <button type="submit" class="primary">Save password</button>
+    </form>
+  </div>
+
+  <main id="app" class="wrap" hidden>
     <div id="notice" class="notice" hidden></div>
 
     <section class="filters" aria-label="Filters">
@@ -87,7 +113,7 @@
     </section>
   </main>
 
-  <footer class="wrap small">
+  <footer id="app-footer" class="wrap small" hidden>
     Updated <span id="updated">never</span> · refreshes every 5 minutes
   </footer>
 

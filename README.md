@@ -8,7 +8,7 @@ on GitHub Pages shows the readings.
 ```
 Atom (firmware/) --HTTPS--> Supabase: rpc/submit_reading --> devices, readings, reading_channels
                                                                    |
-                    GitHub Pages (docs/) <-- read-only, publishable key
+                    GitHub Pages (docs/) <-- read-only, publishable key + user login (Supabase Auth)
 ```
 
 ## Folders
@@ -26,8 +26,11 @@ Atom (firmware/) --HTTPS--> Supabase: rpc/submit_reading --> devices, readings, 
 - The Atoms and the web page only use the Supabase **publishable** key. It is public by design.
 - Nobody can write to the tables directly. The Atoms call `submit_reading()`, which checks a
   secret **ingest token** (stored hashed in a schema the API does not expose).
-- Readings are readable by anyone who has the page's key. To make the page login-only later,
-  change the two `read` policies in the SQL to `to authenticated` and add Supabase Auth to the page.
+- Readings are readable only by people who are **logged in** (Supabase Auth, e-mail and
+  password), after `20261205000000_login_only.sql`. Accounts are created by an admin in the
+  Supabase dashboard; public sign-up must be off (Authentication > Sign In / Providers >
+  "Allow new users to sign up"). The Atom reads its "this week" totals through
+  `device_week()`, which checks the ingest token like `submit_reading()`.
 - Never commit the `secret` / `service_role` key or the ingest token. `firmware/**/secrets.h`
   is in `.gitignore` for that reason.
 
@@ -40,7 +43,10 @@ Atom (firmware/) --HTTPS--> Supabase: rpc/submit_reading --> devices, readings, 
    `20261201000000_compact_readings.sql` and deletes the repeated rows (back up first).
 2. **Web page:** put the publishable key in `docs/assets/config.js`. In GitHub, go to
    **Settings > Pages**, choose **Deploy from a branch**, branch `main`, folder `/docs`.
-3. **Atoms:** flash `firmware/atoms3r_water_meter` and type the key and token on the settings
+3. **Users:** in Supabase, **Authentication > URL Configuration**, set **Site URL** to the
+   GitHub Pages address of the page. Then **Authentication > Users > Add user > Send invitation**
+   (they choose their own password from the e-mail) or **Create new user** (you set the password).
+4. **Atoms:** flash `firmware/atoms3r_water_meter` and type the key and token on the settings
    page (or build them in with `secrets.h`). See `GUIDE.md`.
 
 ## Adding features

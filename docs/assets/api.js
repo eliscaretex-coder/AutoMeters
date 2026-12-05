@@ -1,14 +1,17 @@
 // Small read-only client for the Supabase REST API (PostgREST).
-// No library needed: every call is a plain GET with the publishable key.
+// No library needed: every call is a plain GET with the publishable key plus
+// the signed-in person's access token (the data is readable only when logged in).
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import * as auth from './auth.js';
 
 export const isConfigured = () => Boolean(SUPABASE_URL && SUPABASE_KEY);
 
-function headers() {
-  const h = { apikey: SUPABASE_KEY, Accept: 'application/json' };
-  // Legacy anon keys are JWTs and also go in Authorization.
-  if (SUPABASE_KEY.startsWith('eyJ')) h.Authorization = `Bearer ${SUPABASE_KEY}`;
-  return h;
+async function headers() {
+  return {
+    apikey: SUPABASE_KEY,
+    Accept: 'application/json',
+    Authorization: `Bearer ${await auth.accessToken()}`,
+  };
 }
 
 async function get(path, params = {}) {
@@ -16,11 +19,12 @@ async function get(path, params = {}) {
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && v !== '') url.searchParams.append(k, v);
   }
-  const res = await fetch(url, { headers: headers() });
+  const res = await fetch(url, { headers: await headers() });
   if (!res.ok) {
     let detail = '';
     try { detail = (await res.json()).message || ''; } catch { /* not JSON */ }
-    throw new Error(`Supabase ${res.status}${detail ? `: ${detail}` : ''}`);
+    if (res.status === 401) auth.expire();  // token refused: back to the login form
+    throw Object.assign(new Error(`Supabase ${res.status}${detail ? `: ${detail}` : ''}`), { status: res.status });
   }
   return res.json();
 }
