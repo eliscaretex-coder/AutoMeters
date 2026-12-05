@@ -25,36 +25,44 @@
 -- "Member" = logged in with a real account (not an anonymous sign-in):
 --   (select auth.uid()) is not null and is_anonymous is not true
 
-drop policy if exists "devices are readable" on public.devices;
-drop policy if exists "readings are readable" on public.readings;
-drop policy if exists "reading channels are readable" on public.reading_channels;
-drop policy if exists "machine events are readable" on public.machine_events;
+-- Works whether or not the machine-running file (20261127000000) was run: tables
+-- and views that do not exist are skipped. If you run that file later, run this
+-- one again afterwards (it would open machine_events to anon again).
+do $do$
+declare
+  t   text;
+  pol record;
+begin
+  foreach t in array array['devices', 'readings', 'reading_channels', 'machine_events'] loop
+    if to_regclass('public.' || t) is null then
+      raise notice 'skipped table %: not created yet', t;
+      continue;
+    end if;
+    -- remove every existing read policy (the old "... are readable" ones included)
+    for pol in select policyname from pg_policies
+               where schemaname = 'public' and tablename = t and cmd in ('SELECT', 'ALL') loop
+      execute format('drop policy %I on public.%I', pol.policyname, t);
+    end loop;
+    execute format('alter table public.%I enable row level security', t);
+    execute format('create policy %I on public.%I for select to authenticated '
+                   'using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> ''is_anonymous'')::boolean, false) = false)',
+                   'members read ' || replace(t, '_', ' '), t);
+    -- no direct reads with the publishable key alone
+    execute format('revoke select on public.%I from anon', t);
+    execute format('grant select on public.%I to authenticated', t);
+  end loop;
 
-drop policy if exists "members read devices" on public.devices;
-drop policy if exists "members read readings" on public.readings;
-drop policy if exists "members read reading channels" on public.reading_channels;
-drop policy if exists "members read machine events" on public.machine_events;
-
-create policy "members read devices" on public.devices
-  for select to authenticated
-  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
-create policy "members read readings" on public.readings
-  for select to authenticated
-  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
-create policy "members read reading channels" on public.reading_channels
-  for select to authenticated
-  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
-create policy "members read machine events" on public.machine_events
-  for select to authenticated
-  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
-
--- No direct reads with the publishable key alone. (The views use
--- security_invoker, so even if a later file grants them to anon again, the
--- policies above still return nothing to anon.)
-revoke select on public.devices, public.readings, public.reading_channels, public.machine_events from anon;
-revoke select on public.channel_usage, public.daily_usage, public.latest_totals, public.machine_periods from anon;
-grant select on public.devices, public.readings, public.reading_channels, public.machine_events to authenticated;
-grant select on public.channel_usage, public.daily_usage, public.latest_totals, public.machine_periods to authenticated;
+  -- The views use security_invoker, so the policies above apply to them too.
+  foreach t in array array['channel_usage', 'daily_usage', 'latest_totals', 'machine_periods'] loop
+    if to_regclass('public.' || t) is null then
+      raise notice 'skipped view %: not created yet', t;
+      continue;
+    end if;
+    execute format('revoke select on public.%I from anon', t);
+    execute format('grant select on public.%I to authenticated', t);
+  end loop;
+end
+$do$;
 
 -- ---------------------------------------------------------------------------
 -- 2. device_week: what the Atom needs for its "this week" screen
