@@ -101,7 +101,7 @@ h3.group:first-child { margin-top: 0; }
 .counter { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 
 /* Summary tiles */
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 12px; margin-bottom: 8px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; margin-bottom: 8px; }
 .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
 .tile-label { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
 .tile-sub { font-size: 12px; color: var(--muted); }
@@ -152,9 +152,12 @@ details.run-list summary { cursor: pointer; color: var(--accent); font-size: 13p
 .panel-head h2 { margin: 0; }
 .panel-head .link { margin-left: auto; }
 .week-csv { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 12px; margin: 0 0 20px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 10px; }
-.week-csv label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
+.week-csv label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); min-width: 0; max-width: 100%; }
+.week-csv select { max-width: 100%; }
 .week-csv button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
 .week-csv p { flex-basis: 100%; margin: 0; }
+.week-csv[hidden] { display: none; }
+.week-csv #csv-close { margin-left: auto; align-self: center; }
 .legend { display: flex; gap: 14px; font-size: 13px; color: var(--ink-2); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .chart { position: relative; width: 100%; min-height: 260px; }

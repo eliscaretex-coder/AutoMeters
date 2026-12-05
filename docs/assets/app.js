@@ -39,7 +39,7 @@ const fmtL = (v) => {
   const n = Number(v);
   return `${nf0.format(n)} L`;  // always litres, so every meter and inlet uses the same unit
 };
-const fmtAxis = (v) => (v >= 10000 ? `${nf1.format(v / 1000)} m³` : `${nf0.format(v)} L`);
+const fmtAxis = (v) => (v >= 10000 ? `${nf1.format(v / 1000)} m³` : `${(v < 10 ? nf1 : nf0).format(v)} L`);  // 2.5 L, not "3 L"
 const dtFmt = new Intl.DateTimeFormat('en-IE', { timeZone: TIME_ZONE, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 const nfInt = new Intl.NumberFormat('en-IE', { maximumFractionDigits: 0, useGrouping: false });
 const fmtCount = (v) => (v == null || Number.isNaN(Number(v)) ? '–' : nfInt.format(Number(v)));

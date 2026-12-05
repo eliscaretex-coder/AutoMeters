@@ -152,4 +152,12 @@ if ($('csv-week')) {
   fillWeeks();
   $('csv-week').addEventListener('focus', fillWeeks);  // the page can stay open across a Monday
   $('csv-week-btn').addEventListener('click', download);
+  // The box is hidden until "Download CSV" is clicked
+  const toggle = (open) => {
+    $('csv-box').hidden = !open;
+    $('csv-open').setAttribute('aria-expanded', String(open));
+    if (open) { fillWeeks(); $('csv-week').focus(); }
+  };
+  $('csv-open').addEventListener('click', () => toggle($('csv-box').hidden));
+  $('csv-close').addEventListener('click', () => toggle(false));
 }
