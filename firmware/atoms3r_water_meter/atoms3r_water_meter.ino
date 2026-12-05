@@ -1,9 +1,10 @@
 // =============================================================================
-//  Water meter reader for washing machines - M5Stack AtomS3R
+//  AutoMeters central unit (gateway) - M5Stack AtomS3R
 //
-//  Reads 3 water meters (Cold, Warm, Hot) from the same magnet contact that
-//  drives each Trumeter 7111 counter, shows the totals on screen and sends
-//  the readings to Supabase (function submit_reading, see /supabase).
+//  Receives the readings of the XIAO ESP32-C6 meter readers over ESP-NOW,
+//  sends them to Supabase (function submit_reading, see /supabase) and shows
+//  each reader's values on the screen. It does not read any water meter
+//  itself (unless "This Atom also reads a machine" is ticked, see below).
 //
 //  Set-up at installation: web page ("SETUP" mode, the Atom's own Wi-Fi).
 //  - First power-up (no Wi-Fi configured): goes into SETUP by itself.
@@ -12,8 +13,8 @@
 //    (user "admin" + the password chosen in the settings).
 //
 //  By default the Atom is only the gateway (no meters wired to it): the
-//  screen lists the readers. Tick "This Atom also reads a machine" on the
-//  settings page to count its own 3 inlets as well.
+//  screen lists the readers. Optional, normally off: tick "This Atom also
+//  reads a machine" on the settings page to count its own 3 inlets as well.
 //
 //  Screen, per inlet: litres used this week (Monday to Sunday, from
 //  Supabase, the same numbers as the web page), the total litres and the
