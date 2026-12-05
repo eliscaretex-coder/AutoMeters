@@ -57,16 +57,18 @@
       </div>
       <span class="spacer"></span>
       <button type="button" id="refresh" class="ghost">Refresh</button>
-      <button type="button" id="export" class="ghost">Download CSV</button>
+      <button type="button" id="csv-open" class="ghost" aria-expanded="false" aria-controls="csv-box">Download CSV</button>
     </section>
 
-    <section class="week-csv" aria-label="Save one week">
+    <section class="week-csv" id="csv-box" aria-label="Download CSV" hidden>
       <label>Save one week (Monday to Sunday)
         <select id="csv-week"></select>
       </label>
       <button type="button" id="csv-week-btn" class="primary">Download week CSV</button>
       <span id="csv-week-msg" class="muted small" role="status"></span>
-      <p class="muted small">Every meter and inlet: for each day and for the whole week, the value at the start and at the end and the usage, in litres, m³ and as the counter (7111).</p>
+      <button type="button" id="export" class="ghost" title="Every reading of the selected meter in the selected period">All readings (selected period)</button>
+      <button type="button" id="csv-close" class="link" aria-label="Close">Close</button>
+      <p class="muted small">Week CSV: every meter and inlet: for each day and for the whole week, the value at the start and at the end and the usage, in litres, m³ and as the counter (7111).</p>
     </section>
 
     <section aria-labelledby="summary-title">
