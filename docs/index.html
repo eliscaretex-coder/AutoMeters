@@ -45,7 +45,37 @@
   <main id="app" class="wrap" hidden>
     <div id="notice" class="notice" hidden></div>
 
-    <section class="filters" aria-label="Filters">
+    <section id="week-close" aria-labelledby="wk-title" class="panel">
+      <div class="panel-head">
+        <h2 id="wk-title">Week close</h2>
+        <span id="wk-status" class="wk-status"></span>
+        <span class="spacer"></span>
+        <button type="button" id="refresh" class="ghost" title="Load the latest readings">Refresh</button>
+      </div>
+      <div class="wk-bar">
+        <label>Week (Monday to Sunday)
+          <select id="wk-week"></select>
+        </label>
+        <button type="button" id="wk-copy" class="primary">Copy table</button>
+        <button type="button" id="wk-csv" class="ghost" title="The same week day by day: start, end and usage per day in L, m³ and counter">Download CSV (per day)</button>
+        <label class="wk-dec">Decimal mark when copying
+          <select id="wk-decimal"><option value=".">1234.5</option><option value=",">1234,5</option></select>
+        </label>
+      </div>
+      <p class="muted small"><span id="wk-range"></span>. Click a value to copy it, or a column title to copy the whole column.
+        <span id="wk-msg" class="wk-msg" role="status"></span></p>
+      <div id="wk-table" class="table-wrap"></div>
+      <div id="wk-totals" class="wk-totals small"></div>
+    </section>
+
+    <section aria-labelledby="h-devices">
+      <h2 id="h-devices">Meters now</h2>
+      <div id="devices"></div>
+      <p class="muted small">Counter: the pulses counted, it should match the 7111 counter on the machine. Click a meter to see its charts below.</p>
+    </section>
+
+    <section class="filters" aria-label="Charts filters">
+      <h2 class="filters-title">Charts</h2>
       <label>Meter
         <select id="machine"><option value="washers">All washing machines</option></select>
       </label>
@@ -55,31 +85,6 @@
         <button type="button" data-period="w4">4 weeks</button>
         <button type="button" data-period="w12">12 weeks</button>
       </div>
-      <span class="spacer"></span>
-      <button type="button" id="refresh" class="ghost">Refresh</button>
-      <button type="button" id="csv-open" class="ghost" aria-expanded="false" aria-controls="csv-box">Download CSV</button>
-    </section>
-
-    <section class="week-csv" id="csv-box" aria-label="Download CSV" hidden>
-      <label>Save one week (Monday to Sunday)
-        <select id="csv-week"></select>
-      </label>
-      <button type="button" id="csv-week-btn" class="primary">Download week CSV</button>
-      <span id="csv-week-msg" class="muted small" role="status"></span>
-      <button type="button" id="export" class="ghost" title="Every reading of the selected meter in the selected period">All readings (selected period)</button>
-      <button type="button" id="csv-close" class="link" aria-label="Close">Close</button>
-      <p class="muted small">Week CSV: every meter and inlet: for each day and for the whole week, the value at the start and at the end and the usage, in litres, m³ and as the counter (7111).</p>
-    </section>
-
-    <section aria-labelledby="summary-title">
-      <h2 id="summary-title">Summary</h2>
-      <div id="summary" class="tiles"></div>
-      <p class="muted small">Weeks run Monday to Sunday (Irish time). The counter is the number of pulses counted: it should match the 7111 counter on the machine.</p>
-    </section>
-
-    <section aria-labelledby="h-devices">
-      <h2 id="h-devices">Meters</h2>
-      <div id="devices"></div>
     </section>
 
     <section aria-labelledby="daily-title" class="panel">
@@ -114,14 +119,16 @@
     </section>
 
     <section aria-labelledby="weekly-title" class="panel">
-      <h2 id="weekly-title">Weekly usage (Monday to Sunday)</h2>
+      <h2 id="weekly-title">Weekly usage</h2>
       <div id="weekly" class="table-wrap"></div>
+      <p class="muted small">Click a week to open it in "Week close" (every meter on its own row).</p>
     </section>
 
-    <section aria-labelledby="h-recent" class="panel">
-      <h2 id="h-recent">Latest readings</h2>
+    <details class="panel raw">
+      <summary><h2 id="h-recent">Latest readings</h2></summary>
       <div id="recent" class="table-wrap"></div>
-    </section>
+      <button type="button" id="export" class="ghost" title="Every reading of the meter and period chosen under Charts">Download these readings (CSV)</button>
+    </details>
   </main>
 
   <footer id="app-footer" class="wrap small" hidden>
@@ -129,6 +136,5 @@
   </footer>
 
   <script type="module" src="assets/app.js"></script>
-  <script type="module" src="assets/weekcsv.js"></script>
 </body>
 </html>

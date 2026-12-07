@@ -100,14 +100,6 @@ h3.group:first-child { margin-top: 0; }
 /* The counter looks like the 7111 display: plain digits, no grouping */
 .counter { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 
-/* Summary tiles */
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; margin-bottom: 8px; }
-.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
-.tile-label { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-.tile-sub { font-size: 12px; color: var(--muted); }
-.tile-value { font-size: 24px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-.tile-rows { display: flex; flex-wrap: wrap; gap: 2px 0; margin-top: 4px; font-size: 13px; color: var(--ink-2); }
-.tile-rows.big { flex-direction: column; font-size: 17px; color: var(--ink); margin-top: 6px; }
 tr.current td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 
 .day-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
@@ -151,13 +143,6 @@ details.run-list summary { cursor: pointer; color: var(--accent); font-size: 13p
 .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 8px; }
 .panel-head h2 { margin: 0; }
 .panel-head .link { margin-left: auto; }
-.week-csv { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 12px; margin: 0 0 20px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 10px; }
-.week-csv label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); min-width: 0; max-width: 100%; }
-.week-csv select { max-width: 100%; }
-.week-csv button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
-.week-csv p { flex-basis: 100%; margin: 0; }
-.week-csv[hidden] { display: none; }
-.week-csv #csv-close { margin-left: auto; align-self: center; }
 .legend { display: flex; gap: 14px; font-size: 13px; color: var(--ink-2); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .chart { position: relative; width: 100%; min-height: 260px; }
@@ -209,3 +194,38 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .auth-card button.link { align-self: flex-start; }
 .auth-msg { margin: 0; font-size: 13px; color: var(--warn); }
 .auth-msg.ok { color: var(--ok); }
+
+/* Week close */
+#week-close { border-color: var(--accent); }
+.wk-status { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.wk-status:empty { display: none; }
+.wk-status.closed { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+.wk-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin-bottom: 6px; }
+.wk-bar label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); min-width: 0; max-width: 100%; }
+.wk-bar select { max-width: 100%; }
+.wk-bar .wk-dec { margin-left: auto; }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+.wk-msg { color: var(--ok); font-weight: 600; margin-left: 6px; }
+table.wk td.copyable, table.wk th.copyable { cursor: copy; }
+table.wk td.copyable:hover { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+table.wk th.copyable:hover { color: var(--accent); }
+table.wk tr.group-start td { border-top: 2px solid var(--axis); }
+table.wk .inlet { color: var(--ink); }
+@keyframes copied { from { background: color-mix(in srgb, var(--ok) 35%, transparent); } to { background: transparent; } }
+table.wk .flash { animation: copied 0.9s ease-out; }
+.wk-totals { display: flex; flex-wrap: wrap; gap: 4px 24px; margin-top: 10px; color: var(--ink-2); }
+.wk-totals .swatch { vertical-align: -1px; }
+
+/* Charts filter row */
+.filters-title { margin: 0 8px 6px 0; align-self: center; }
+
+/* Weekly table: a row opens the week in Week close */
+tr.pick { cursor: pointer; }
+tr.pick:hover td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+
+/* Latest readings: folded away */
+details.raw > summary { cursor: pointer; list-style: revert; }
+details.raw > summary h2 { display: inline; }
+details.raw[open] > summary { margin-bottom: 8px; }
+details.raw #export { margin-top: 10px; }
+@media (max-width: 560px) { .wk-bar .wk-dec { margin-left: 0; } }

@@ -2,6 +2,7 @@ import { TIME_ZONE, OFFLINE_AFTER_MIN } from './config.js';
 import * as api from './api.js';
 import * as auth from './auth.js';
 import { renderStackedBars, renderDayLines } from './chart.js';
+import { loadWeek, showWeek, clearWeek } from './week.js';
 
 // Known meter inputs, in a fixed order with fixed colors (same as the Atom screen).
 // Any other channel name (e.g. "Water" on the boiler or canteen meter) uses --water.
@@ -173,7 +174,7 @@ function renderDevices(totals, weekRows) {
           <span class="status ${offline ? 'off' : ''}">${d.last_seen ? (offline ? 'Offline · ' : '') + ago(d.last_seen) : 'never'}</span>
         </div>
         <div class="inlets">
-          <span class="hdr">Meter</span><span class="hdr num" title="Monday to Sunday">This week</span><span class="hdr num" title="Accumulated since installed">Total</span><span class="hdr num" title="Pulses counted: compare with the 7111">Counter</span>
+          <span class="hdr">Inlet</span><span class="hdr num" title="Monday to Sunday">This week</span><span class="hdr num" title="Accumulated since installed">Total</span><span class="hdr num" title="Pulses counted: compare with the 7111">Counter</span>
           ${rows || '<span class="muted small">No readings yet</span><span></span><span></span><span></span>'}
         </div>
         ${runLine(d.id)}
@@ -186,37 +187,10 @@ function renderDevices(totals, weekRows) {
     .map(([k, list]) => `<h3 class="group">${KIND_LABEL[k]}</h3><div class="cards">${list.map(card).join('')}</div>`)
     .join('');
   box.querySelectorAll('.card').forEach((c) => {
-    const pick = () => { state.selection = c.dataset.id; $('machine').value = state.selection; load(); };
+    const pick = () => { state.selection = c.dataset.id; $('machine').value = state.selection; load({ week: false }); $('daily-title').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
     c.addEventListener('click', pick);
     c.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
   });
-}
-
-// Tiles for the selection: today, this week, last week, accumulated total (and counters for one meter).
-function renderSummary(rows, totals, ids, channels) {
-  const today = todayKey();
-  const mon = thisMonday();
-  const breakdown = (obj, fmt = fmtL) => (channels.length > 1 || fmt !== fmtL
-    ? `<div class="tile-rows">${channels.map((c) => `<span class="pair">${swatch(c)}${fmt(obj[c])}</span>`).join('')}</div>`
-    : '');
-  const tile = (label, sub, obj) => `<div class="tile">
-      <div class="tile-label">${label}</div><div class="tile-sub">${sub}</div>
-      <div class="tile-value">${fmtL(sumOf(obj))}</div>${breakdown(obj)}</div>`;
-
-  const mine = totals.filter((t) => ids.includes(t.device_id));
-  const acc = Object.fromEntries(channels.map((c) => [c, mine.filter((t) => t.channel === c).reduce((s, t) => s + (Number(t.litres) || 0), 0)]));
-  let html = tile('Today', fmtShort(today), usageBetween(rows, today, today, channels)) +
-    tile('This week', fmtRange(mon, addDays(mon, 6)), usageBetween(rows, mon, today, channels)) +
-    tile('Last week', fmtRange(addDays(mon, -7), addDays(mon, -1)), usageBetween(rows, addDays(mon, -7), addDays(mon, -1), channels)) +
-    tile('Accumulated', 'total since installed', acc);
-  if (ids.length === 1) {
-    const counters = Object.fromEntries(channels.map((c) => [c, mine.find((t) => t.channel === c)?.pulses]));
-    html += `<div class="tile">
-      <div class="tile-label">Counter</div><div class="tile-sub">compare with the 7111</div>
-      <div class="tile-rows big">${channels.map((c) => `<span class="pair">${swatch(c)}<span class="counter">${fmtCount(counters[c])}</span></span>`).join('')}</div></div>`;
-  }
-  $('summary-title').textContent = `Summary · ${selectionLabel()}`;
-  $('summary').innerHTML = html;
 }
 
 // One row per Monday-to-Sunday week, newest first.
@@ -229,11 +203,15 @@ function renderWeekly(rows, channels) {
     weeks.push({ from, to, use: usageBetween(rows, from, to, channels) });
   }
   const multi = channels.length > 1;
-  $('weekly-title').textContent = `Weekly usage (Monday to Sunday) · ${selectionLabel()}`;
+  $('weekly-title').textContent = `Weekly usage · ${selectionLabel()}`;
   $('weekly').innerHTML = `<table>
     <thead><tr><th>Week</th>${channels.map((c) => `<th class="num">${esc(c)}</th>`).join('')}${multi ? '<th class="num">Total</th>' : ''}</tr></thead>
-    <tbody>${weeks.map((w, i) => `<tr${i === 0 ? ' class="current"' : ''}><td>${fmtRange(w.from, w.to)}${i === 0 ? ' <span class="muted small">(this week, so far)</span>' : ''}</td>${channels.map((c) => `<td class="num">${fmtL(w.use[c])}</td>`).join('')}${multi ? `<td class="num"><b>${fmtL(sumOf(w.use))}</b></td>` : ''}</tr>`).join('')}</tbody>
+    <tbody>${weeks.map((w, i) => `<tr class="pick${i === 0 ? ' current' : ''}" data-week="${w.from}" tabindex="0" title="Open in Week close"><td>${fmtRange(w.from, w.to)}${i === 0 ? ' <span class="muted small">(this week, so far)</span>' : ''}</td>${channels.map((c) => `<td class="num">${fmtL(w.use[c])}</td>`).join('')}${multi ? `<td class="num"><b>${fmtL(sumOf(w.use))}</b></td>` : ''}</tr>`).join('')}</tbody>
   </table>`;
+  $('weekly').querySelectorAll('tr.pick').forEach((tr) => {
+    tr.addEventListener('click', () => showWeek(tr.dataset.week));
+    tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') showWeek(tr.dataset.week); });
+  });
 }
 
 function renderDaily(series, channels, range) {
@@ -445,7 +423,8 @@ function pickDay(key) {
 // ---------------------------------------------------------------------------
 // Load
 // ---------------------------------------------------------------------------
-async function load() {
+// week: false when only the chart selection changed (the week close is for every meter).
+async function load({ force = false, week = true } = {}) {
   if (!api.isConfigured()) {
     notice('This page is not connected yet. Put the Supabase publishable key in <code>docs/assets/config.js</code>.');
     return;
@@ -468,12 +447,12 @@ async function load() {
     const channels = sortChannels(new Set(totals.filter((t) => ids.includes(t.device_id)).map((t) => t.channel)));
     const range = periodRange(state.period);
     renderDevices(totals, weekRows);
-    renderSummary(daily, totals, ids, channels);
     state.channels = channels;
     renderDaily(dailySeries(daily, range.from, range.to, channels), channels, range);
     renderWeekly(daily, channels);
     renderRecent(recent);
     loadDay();
+    if (week) loadWeek({ force });
     notice('');
     $('updated').textContent = dtFmt.format(new Date());
   } catch (err) {
@@ -519,13 +498,13 @@ async function exportCsv() {
 // ---------------------------------------------------------------------------
 // Events
 // ---------------------------------------------------------------------------
-$('machine').addEventListener('change', (e) => { state.selection = e.target.value; load(); });
-$('refresh').addEventListener('click', load);
+$('machine').addEventListener('change', (e) => { state.selection = e.target.value; load({ week: false }); });
+$('refresh').addEventListener('click', () => load({ force: true }));
 $('export').addEventListener('click', exportCsv);
 document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
   document.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   state.period = b.dataset.period;
-  load();
+  load({ week: false });
 }));
 $('toggle-table').addEventListener('click', (e) => {
   const showTable = $('daily-table').hidden;
@@ -639,7 +618,8 @@ $('sign-out').addEventListener('click', async () => {
 auth.onChange((s) => {
   if (!s) {
     state.devices = [];
-    ['devices', 'summary', 'chart', 'daily-table', 'day-chart', 'day-table', 'weekly', 'recent'].forEach((id) => { $(id).innerHTML = ''; });
+    clearWeek();
+    ['devices', 'chart', 'daily-table', 'day-chart', 'day-table', 'weekly', 'recent'].forEach((id) => { $(id).innerHTML = ''; });
     showAuth();
   }
 });
