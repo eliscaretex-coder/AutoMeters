@@ -26,8 +26,8 @@
 --   (select auth.uid()) is not null and is_anonymous is not true
 
 -- Works whether or not the machine-running file (20261127000000) was run: tables
--- and views that do not exist are skipped. If you run that file later, run this
--- one again afterwards (it would open machine_events to anon again).
+-- and views that do not exist are skipped. That file is login-only too since
+-- 2026-12-07, so running it later no longer opens machine_events to anon.
 do $do$
 declare
   t   text;

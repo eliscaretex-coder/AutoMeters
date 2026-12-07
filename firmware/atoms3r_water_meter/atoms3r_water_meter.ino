@@ -1186,6 +1186,14 @@ static void handleRoot() {
   h += "<div class='muted' style='margin-top:12px'>Atom firmware " FW_VERSION " &middot; <a href='/update'>Update over Wi-Fi</a></div>";
 
   // Main form
+  // Warn while a password or key is still the one published on GitHub.
+  if (cfg.adminPass == "watermeter" || cfg.meshKey == "autometers-net") {
+    h += "<div style='background:#fdecea;color:#8a1c1c;border:1px solid #e0a3a3;border-radius:6px;padding:8px;margin:10px 0'><b>Security:</b> ";
+    if (cfg.adminPass == "watermeter") h += "this page still uses the default password. Set a new one below (Password for this page). ";
+    if (cfg.meshKey == "autometers-net") h += "The network key is still the default one, so anyone nearby could send fake readings. Set your own key here and the same one on every reader. ";
+    h += "</div>";
+  }
+
   h += "<form method='post' action='/save'>";
   h += "<h2>Machine and network</h2><fieldset><legend>General</legend>";
   h += "<label>Machine name (shown on the web page)</label><input name='mach' maxlength='32' value='" + esc(cfg.machine) + "'>";
