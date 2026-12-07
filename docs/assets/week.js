@@ -220,8 +220,18 @@ function render(w) {
   }).join('');
 }
 
+const isOpen = () => $('week-close') && !$('week-close').hidden;
+
+// Opens / closes the section (hidden until the "Week close" button is clicked).
+function toggle(open) {
+  $('week-close').hidden = !open;
+  $('wk-open').setAttribute('aria-expanded', String(open));
+  $('wk-open').classList.toggle('active', open);
+  if (open) loadWeek();
+}
+
 export async function loadWeek({ force = false } = {}) {
-  if (!$('wk-week')) return;
+  if (!isOpen()) { if (force) cache.clear(); return; }  // loaded only while open
   fillWeeks();
   const monday = $('wk-week').value;
   const job = ++loading;
@@ -248,12 +258,13 @@ export function showWeek(monday) {
   fillWeeks();
   if (![...$('wk-week').options].some((o) => o.value === monday)) return;
   $('wk-week').value = monday;
-  loadWeek();
+  toggle(true);
   $('week-close').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 export function clearWeek() {
   cache.clear();
+  if ($('week-close')) toggle(false);
   current = null;
   if ($('wk-table')) { $('wk-table').innerHTML = ''; $('wk-totals').innerHTML = ''; }
 }
@@ -332,6 +343,8 @@ if ($('wk-week')) {
   fillWeeks();
   $('wk-week').addEventListener('focus', fillWeeks);  // the page can stay open across a Monday
   $('wk-week').addEventListener('change', () => loadWeek());
+  $('wk-open').addEventListener('click', () => toggle($('week-close').hidden));
+  $('wk-close').addEventListener('click', () => { toggle(false); $('wk-open').focus(); });
   $('wk-copy').addEventListener('click', copyTable);
   $('wk-csv').addEventListener('click', downloadCsv);
   $('wk-table').addEventListener('click', onTableClick);

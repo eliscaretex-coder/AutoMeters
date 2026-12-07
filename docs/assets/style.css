@@ -196,6 +196,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .auth-msg.ok { color: var(--ok); }
 
 /* Week close */
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; }
+#week-close[hidden] { display: none; }
+#wk-open.active { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
 #week-close { border-color: var(--accent); }
 .wk-status { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
 .wk-status:empty { display: none; }
