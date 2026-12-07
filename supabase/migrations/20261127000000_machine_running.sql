@@ -43,10 +43,14 @@ comment on table public.machine_events is 'Machine running input: one row per ch
 
 alter table public.machine_events enable row level security;
 revoke insert, update, delete, truncate on public.machine_events from anon, authenticated;
-grant select on public.machine_events to anon, authenticated;
+-- Readable only by logged-in members, like the other tables (see 20261205000000_login_only.sql).
+revoke select on public.machine_events from anon;
+grant select on public.machine_events to authenticated;
 drop policy if exists "machine events are readable" on public.machine_events;
-create policy "machine events are readable" on public.machine_events
-  for select to anon, authenticated using (true);
+drop policy if exists "members read machine events" on public.machine_events;
+create policy "members read machine events" on public.machine_events
+  for select to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
 
 -- Periods per device: consecutive events with the same state are one period.
 drop view if exists public.machine_periods;
@@ -70,7 +74,8 @@ select
   lead(s.at) over (partition by s.device_id order by s.at, s.id) as ended_at
 from starts s;
 
-grant select on public.machine_periods to anon, authenticated;
+revoke select on public.machine_periods from anon;
+grant select on public.machine_periods to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- submit_reading: same as before, plus the "run" events

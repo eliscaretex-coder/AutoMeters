@@ -2,6 +2,8 @@
 // series: [{ key, label, cssVar }], rows: [{ day: 'YYYY-MM-DD', <key>: number }]
 
 const SVG = 'http://www.w3.org/2000/svg';
+// Channel names come from the meters: escape them before putting them in HTML.
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const el = (name, attrs = {}) => {
   const n = document.createElementNS(SVG, name);
   for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
@@ -91,7 +93,7 @@ export function renderStackedBars(container, { rows, series, formatValue, format
     const show = () => {
       g.classList.add('active');
       const lines = series
-        .map((s) => `<div class="tip-row"><span class="swatch" style="background:var(${s.cssVar})"></span>${s.label}<b>${formatValue(r[s.key] || 0)}</b></div>`)
+        .map((s) => `<div class="tip-row"><span class="swatch" style="background:var(${s.cssVar})"></span>${esc(s.label)}<b>${formatValue(r[s.key] || 0)}</b></div>`)
         .join('');
       tip.innerHTML = `<div class="tip-title">${formatDay(r.day)}</div>${lines}${series.length > 1 ? `<div class="tip-row total">Total<b>${formatValue(totals[i])}</b></div>` : ''}`;
       tip.hidden = false;
@@ -175,7 +177,7 @@ export function renderDayLines(container, { series, formatValue, formatTime, ari
     guide.setAttribute('x1', x(t)); guide.setAttribute('x2', x(t)); guide.setAttribute('visibility', 'visible');
     dots.forEach((c, i) => { c.setAttribute('cx', x(t)); c.setAttribute('cy', y(vals[i])); c.setAttribute('visibility', 'visible'); });
     tip.innerHTML = `<div class="tip-title">Used by ${formatTime(Math.round(t))}</div>` + series
-      .map((s, i) => `<div class="tip-row"><span class="swatch" style="background:var(${s.cssVar})"></span>${s.label}<b>${formatValue(vals[i])}</b></div>`).join('') +
+      .map((s, i) => `<div class="tip-row"><span class="swatch" style="background:var(${s.cssVar})"></span>${esc(s.label)}<b>${formatValue(vals[i])}</b></div>`).join('') +
       (series.length > 1 ? `<div class="tip-row total">Total<b>${formatValue(vals.reduce((a, b) => a + b, 0))}</b></div>` : '');
     tip.hidden = false;
     const right = x(t) + 12;
