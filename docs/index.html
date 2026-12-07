@@ -45,12 +45,18 @@
   <main id="app" class="wrap" hidden>
     <div id="notice" class="notice" hidden></div>
 
-    <section id="week-close" aria-labelledby="wk-title" class="panel">
+    <div class="toolbar">
+      <button type="button" id="wk-open" class="primary" aria-expanded="false" aria-controls="week-close">Week close</button>
+      <span class="muted small">Every meter's week (L, m³, counter), ready to copy into the spreadsheet</span>
+      <span class="spacer"></span>
+      <button type="button" id="refresh" class="ghost" title="Load the latest readings">Refresh</button>
+    </div>
+
+    <section id="week-close" aria-labelledby="wk-title" class="panel" hidden>
       <div class="panel-head">
         <h2 id="wk-title">Week close</h2>
         <span id="wk-status" class="wk-status"></span>
-        <span class="spacer"></span>
-        <button type="button" id="refresh" class="ghost" title="Load the latest readings">Refresh</button>
+        <button type="button" id="wk-close" class="link">Close</button>
       </div>
       <div class="wk-bar">
         <label>Week (Monday to Sunday)
