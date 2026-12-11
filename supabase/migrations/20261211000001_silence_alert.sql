@@ -11,9 +11,11 @@
 --  When something goes silent you get ONE e-mail listing what is silent;
 --  when it comes back you get one "back online" e-mail. No repeats in between.
 --
---  The e-mail goes out through Resend (resend.com, free plan), called from the
---  database with pg_net. The API key is kept in Supabase Vault (encrypted),
---  never in this file.
+--  The e-mail goes out from your own Gmail: a small Google Apps Script web app
+--  (supabase/alert_mailer/Code.gs) sends it with MailApp, and the database
+--  calls it with pg_net. Its address and secret key are kept in Supabase Vault
+--  (encrypted), never in this file. The script only mails the address written
+--  in it, so a leaked key cannot be used to mail anyone else.
 --
 --  Run once in the Supabase SQL Editor (after 20261211000000_offline_backlog.sql).
 --  Safe to run again. Then set the address and the key (see the end of the file).
@@ -32,7 +34,6 @@ comment on column public.devices.silence_alert is 'Send an e-mail when this read
 create table if not exists private.alert_settings (
   id              integer primary key default 1 check (id = 1),  -- a single row
   email           text not null,
-  sender          text not null default 'AutoMeters <onboarding@resend.dev>',
   silence_minutes integer not null default 60 check (silence_minutes >= 15),
   enabled         boolean not null default true
 );
@@ -48,8 +49,9 @@ create table if not exists private.silence_alerts (
 );
 
 -- ---------------------------------------------------------------------------
--- Send one e-mail through Resend. Returns the pg_net request id (null = not sent).
--- The answer can be checked in net._http_response (see the end of the file).
+-- Send one e-mail through the Gmail script. Returns the pg_net request id (null = not sent).
+-- The answer can be checked in net._http_response (see the end of the file):
+-- Google answers 302 (a redirect to the script's reply) when the script ran.
 -- ---------------------------------------------------------------------------
 create or replace function private.send_alert_email(p_subject text, p_text text)
 returns bigint
@@ -59,6 +61,7 @@ set search_path = ''
 as $$
 declare
   v_set private.alert_settings;
+  v_url text;
   v_key text;
 begin
   select * into v_set from private.alert_settings where id = 1;
@@ -66,17 +69,17 @@ begin
     raise notice 'alert e-mail: no address set (private.alert_settings) or turned off';
     return null;
   end if;
-  select s.decrypted_secret into v_key from vault.decrypted_secrets s where s.name = 'resend_api_key' limit 1;
-  if v_key is null or v_key = '' then
-    raise notice 'alert e-mail: no Resend API key in Vault (name resend_api_key)';
+  select s.decrypted_secret into v_url from vault.decrypted_secrets s where s.name = 'alert_mailer_url' limit 1;
+  select s.decrypted_secret into v_key from vault.decrypted_secrets s where s.name = 'alert_mailer_key' limit 1;
+  if coalesce(v_url, '') = '' or coalesce(v_key, '') = '' then
+    raise notice 'alert e-mail: alert_mailer_url / alert_mailer_key missing in Vault';
     return null;
   end if;
   return net.http_post(
-    url     := 'https://api.resend.com/emails',
-    headers := jsonb_build_object('Authorization', 'Bearer ' || v_key, 'Content-Type', 'application/json'),
-    body    := jsonb_build_object('from', v_set.sender, 'to', jsonb_build_array(v_set.email),
-                                  'subject', p_subject, 'text', p_text),
-    timeout_milliseconds := 10000
+    url     := v_url,
+    headers := jsonb_build_object('Content-Type', 'application/json'),
+    body    := jsonb_build_object('key', v_key, 'to', v_set.email, 'subject', p_subject, 'text', p_text),
+    timeout_milliseconds := 20000
   );
 end;
 $$;
@@ -130,8 +133,8 @@ begin
   if v_set is null or not v_set.enabled then
     return 'off: no address set';
   end if;
-  if not exists (select 1 from vault.decrypted_secrets s where s.name = 'resend_api_key' and coalesce(s.decrypted_secret, '') <> '') then
-    return 'off: no Resend API key in Vault';
+  if not exists (select 1 from vault.decrypted_secrets s where s.name = 'alert_mailer_url' and coalesce(s.decrypted_secret, '') <> '') then
+    return 'off: no alert_mailer_url in Vault';
   end if;
   v_cutoff := now() - make_interval(mins => v_set.silence_minutes);
 
@@ -191,18 +194,23 @@ select cron.schedule('autometers-silence-alert', '*/10 * * * *', $$select privat
 -- =============================================================================
 --  Then, once (in the SQL Editor, with your own values):
 --
---  1. The address that gets the e-mails (the same one as your Resend account):
---       insert into private.alert_settings (id, email) values (1, 'you@example.com')
---       on conflict (id) do update set email = excluded.email;
+--  1. The Gmail script: open https://script.google.com signed in with the Gmail
+--     account that will send the alerts > New project > paste
+--     supabase/alert_mailer/Code.gs > set TO and SECRET at the top > Deploy >
+--     New deployment > type "Web app", Execute as "Me", Who has access "Anyone"
+--     > Deploy > allow access > copy the Web app URL (https://script.google.com/macros/s/.../exec).
 --
---  2. The Resend API key (Resend > API Keys > Create, "Sending access"):
---       select vault.create_secret('re_...', 'resend_api_key');
---     (to change it later:
---       select vault.update_secret(id, 're_...') from vault.secrets where name = 'resend_api_key';)
+--  2. The address and the script (same SECRET as in the script):
+--       insert into private.alert_settings (id, email) values (1, 'you@gmail.com')
+--       on conflict (id) do update set email = excluded.email;
+--       select vault.create_secret('https://script.google.com/macros/s/.../exec', 'alert_mailer_url');
+--       select vault.create_secret('the same SECRET as in the script', 'alert_mailer_key');
+--     (to change one later:
+--       select vault.update_secret(id, 'new value') from vault.secrets where name = 'alert_mailer_url';)
 --
 --  3. Test e-mail:
 --       select private.send_alert_email('AutoMeters: test', 'If you can read this, the alert works.');
---     and a few seconds later, Resend's answer (status_code 200 = sent):
+--     and a few seconds later the answer (302 = the script ran; then check the inbox):
 --       select status_code, content from net._http_response order by id desc limit 1;
 --
 --  Optional:
