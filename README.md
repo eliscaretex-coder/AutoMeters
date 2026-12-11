@@ -41,6 +41,10 @@ Atom (firmware/) --HTTPS--> Supabase: rpc/submit_reading --> devices, readings, 
    Then run the later files in `supabase/migrations/` in date order (each is safe to run again).
    `20261201000001_compact_old_readings.sql` is optional: it shrinks readings stored before
    `20261201000000_compact_readings.sql` and deletes the repeated rows (back up first).
+   `20261211000000_offline_backlog.sql` must run before an Atom gets firmware 2.9.0 (readings
+   kept while offline are stored at their own time). `20261211000001_silence_alert.sql` e-mails
+   you (through Resend) when a reader or an Atom sends nothing for over 1 hour: set the address
+   and the Resend API key as shown at the end of that file.
 2. **Web page:** put the publishable key in `docs/assets/config.js`. In GitHub, go to
    **Settings > Pages**, choose **Deploy from a branch**, branch `main`, folder `/docs`.
 3. **Users:** in Supabase, **Authentication > URL Configuration**, set **Site URL** to the
