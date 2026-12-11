@@ -764,21 +764,23 @@ static PendingReading pending[PENDING_SLOTS];
 
 static bool backlogPush(const std::string &d) { return backlog.push((const uint8_t *)d.data(), d.size()); }
 
-static PendingReading &pendingSlot(const char *key) {
+// Index of the slot for this meter (an int: the Arduino IDE declares functions before the struct)
+static int pendingSlot(const char *key) {
   int freeI = -1, oldest = 0;
   for (int i = 0; i < PENDING_SLOTS; i++) {
-    if (pending[i].key[0] && strcmp(pending[i].key, key) == 0) return pending[i];
+    if (pending[i].key[0] && strcmp(pending[i].key, key) == 0) return i;
     if (!pending[i].key[0] && freeI < 0) freeI = i;
     if (pending[i].storedMs < pending[oldest].storedMs) oldest = i;
   }
-  PendingReading &s = pending[freeI >= 0 ? freeI : oldest];
+  int idx = freeI >= 0 ? freeI : oldest;
+  PendingReading &s = pending[idx];
   if (s.has) backlogPush(s.data);  // slot reused: keep what it held
   strncpy(s.key, key, sizeof s.key - 1);
   s.key[sizeof s.key - 1] = 0;
   s.storedMs = 0;
   s.has = false;
   s.data.clear();
-  return s;
+  return idx;
 }
 
 // Keep one reading (doc["payload"], without the token) to be sent.
@@ -798,7 +800,7 @@ static bool deliver(JsonDocument &doc, const char *key, bool important, uint32_t
   std::string buf(n, '\0');
   serializeMsgPack(p, &buf[0], n);
 
-  PendingReading &s = pendingSlot(key);
+  PendingReading &s = pending[pendingSlot(key)];
   uint32_t gap = backlogSpacingMs();
   if (important || !gap || !s.storedMs || millis() - s.storedMs >= gap) {
     s.has = false;  // a newer reading: it replaces the one waiting
