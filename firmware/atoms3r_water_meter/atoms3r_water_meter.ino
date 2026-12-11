@@ -46,6 +46,8 @@
 //  The Atom also says "still here" to Supabase every 10 min (heartbeat), for
 //  the e-mail alert when it goes silent.
 //
+//  Mounted upside down: tick "Screen upside down" on the settings page.
+//
 //  Firmware update over Wi-Fi: http://<atom-ip>/update for the Atom itself
 //  (build with Tools > Partition Scheme > "8M with spiffs (3MB APP/1.5MB
 //  SPIFFS)", the first time over USB). For a XIAO: "Open setup" next to it
@@ -140,6 +142,7 @@ struct Config {
   uint16_t intervalMin;
   uint16_t debounceMs;
   uint16_t screenOffS;  // screen turns off after this many seconds (0 = always on)
+  bool flip;            // screen upside down (Atom mounted upside down)
   bool gateway;         // receive readings from the XIAO readers (ESP-NOW)
   bool ownMeter;        // this Atom also reads a machine (its own 3 inlets)
   String meshKey;       // ESP-NOW network key, same as on the readers
@@ -166,6 +169,7 @@ static void loadConfig() {
   cfg.intervalMin = prefs.getUShort("int", 60);
   cfg.debounceMs = prefs.getUShort("deb", 30);
   cfg.screenOffS = prefs.getUShort("scr", 60);
+  cfg.flip = prefs.getBool("flip", false);
   cfg.gateway = prefs.getBool("gw", true);
   cfg.ownMeter = prefs.getBool("own", false);
   if (!cfg.ownMeter) cfg.gateway = true;  // nothing else to do
@@ -196,6 +200,7 @@ static void saveConfig() {
   prefs.putUShort("int", cfg.intervalMin);
   prefs.putUShort("deb", cfg.debounceMs);
   prefs.putUShort("scr", cfg.screenOffS);
+  prefs.putBool("flip", cfg.flip);
   prefs.putBool("gw", cfg.gateway);
   prefs.putBool("own", cfg.ownMeter);
   prefs.putString("mkey", cfg.meshKey);
@@ -1512,6 +1517,7 @@ static void handleRoot() {
   h += "<div class='row'><div><label>Send every (min)</label><input name='int' type='number' min='1' max='1440' value='" + String(cfg.intervalMin) + "'></div>";
   h += "<div><label>Debounce filter (ms)</label><input name='deb' type='number' min='2' max='500' value='" + String(cfg.debounceMs) + "'></div></div>";
   h += "<label>Screen off after (seconds, 0 = always on)</label><input name='scr' type='number' min='0' max='3600' value='" + String(cfg.screenOffS) + "'>";
+  h += "<label><input type='checkbox' name='flip' value='1'" + String(cfg.flip ? " checked" : "") + "> Screen upside down (Atom mounted upside down)</label>";
   h += "<label><input type='checkbox' name='own' value='1'" + String(cfg.ownMeter ? " checked" : "") + "> This Atom also reads a machine (its own inlets, settings below)</label>";
   h += "<label><input type='checkbox' name='gw' value='1'" + String(cfg.gateway ? " checked" : "") + "> Gateway: receive the battery readers (XIAO) and send their readings</label>";
   h += "<label>Network key (the same on every XIAO reader)</label><input name='mkey' maxlength='32' value='" + esc(cfg.meshKey) + "'>";
@@ -1574,6 +1580,8 @@ static void handleSave() {
   n.intervalMin = constrain(server.arg("int").toInt(), 1, 1440);
   n.debounceMs = constrain(server.arg("deb").toInt(), 2, 500);
   n.screenOffS = constrain(server.arg("scr").toInt(), 0, 3600);
+  n.flip = server.hasArg("flip");
+  M5.Display.setRotation(n.flip ? 2 : 0);  // at once (also kept after a restart)
   n.gateway = server.hasArg("gw");
   n.ownMeter = server.hasArg("own");
   if (!n.ownMeter) n.gateway = true;
@@ -2100,7 +2108,6 @@ void setup() {
   auto mcfg = M5.config();
   M5.begin(mcfg);
   Serial.begin(115200);
-  M5.Display.setRotation(0);
   M5.Display.setBrightness(80);
   canvas.setColorDepth(16);
   canvas.createSprite(128, 128);
@@ -2110,6 +2117,7 @@ void setup() {
 
   bootId = esp_random();
   loadConfig();
+  M5.Display.setRotation(cfg.flip ? 2 : 0);  // 2 = turned 180 degrees
   if (cfg.gateway) loadNodes();
   loadCounts();
   setupCounting();
