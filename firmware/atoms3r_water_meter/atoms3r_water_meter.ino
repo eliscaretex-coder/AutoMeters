@@ -34,6 +34,18 @@
 //  for 2.5 min the Atom reports its machine as switched off.
 //  Readers with the older firmware (link version 1) still work.
 //
+//  No Internet: nothing is lost. Every reading (from the readers and the
+//  Atom's own inlets) is first written to the Atom's flash with the time it
+//  was received, then sent from there, oldest first, as soon as Supabase can
+//  be reached. It survives a restart. Supabase stores each reading at its own
+//  time, so the days of an outage show their real usage (needs the SQL file
+//  20261211000000_offline_backlog.sql). The list page shows "N kept" while
+//  readings are waiting. A long outage: when the flash fills up, the readings
+//  kept get further apart (5 to 60 min per meter; the totals are cumulative,
+//  so no water is lost, only detail); at the very end the oldest are dropped.
+//  The Atom also says "still here" to Supabase every 10 min (heartbeat), for
+//  the e-mail alert when it goes silent.
+//
 //  Firmware update over Wi-Fi: http://<atom-ip>/update for the Atom itself
 //  (build with Tools > Partition Scheme > "8M with spiffs (3MB APP/1.5MB
 //  SPIFFS)", the first time over USB). For a XIAO: "Open setup" next to it
@@ -57,7 +69,7 @@
 #include <freertos/queue.h>
 #include "supabase_roots.h"
 
-#define FW_VERSION "2.8.0"
+#define FW_VERSION "2.9.0"
 
 // ----------------------------------------------------------------------------
 // Supabase project, publishable key and ingest token
@@ -69,6 +81,7 @@
 #include "secrets.h"
 #endif
 #include "espnow_link.h"   // after secrets.h, which may set MESH_KEY
+#include "backlog.h"
 #ifndef SUPABASE_URL
 #define SUPABASE_URL "https://obdltdjykzrxxpozupqt.supabase.co"
 #endif
@@ -82,6 +95,7 @@ static const char *DEFAULT_URL = SUPABASE_URL;
 static const char *DEFAULT_KEY = SUPABASE_KEY;
 static const char *DEFAULT_TOKEN = INGEST_TOKEN;
 static const char *RPC_PATH = "/rest/v1/rpc/submit_reading";
+static const char *RPC_BATCH_PATH = "/rest/v1/rpc/submit_readings";
 
 // ----------------------------------------------------------------------------
 // Constants
@@ -351,55 +365,36 @@ static String clockStr(time_t t) {
   return twoDigits(tmv.tm_hour) + ":" + twoDigits(tmv.tm_min);
 }
 
-// POST one {"payload": {...}} to submit_reading. msg gets a short result.
-static bool postReading(JsonDocument &doc, String &msg) {
-  if (cfg.url.isEmpty()) msg = "no URL";
-  else if (cfg.key.isEmpty()) msg = "no API key";
-  else if (cfg.token.isEmpty()) msg = "no token";
-  if (cfg.url.isEmpty() || cfg.key.isEmpty() || cfg.token.isEmpty()) { noteCloud(400, msg.c_str()); return false; }
-  doc["payload"]["token"] = cfg.token;
-  String body;
-  serializeJson(doc, body);
-
+// POST a JSON body to a Supabase function (path like /rest/v1/rpc/...).
+// Returns the HTTP status (<= 0 = Supabase could not be reached); resp = the answer.
+static int rpcPost(const char *path, const String &body, String &resp) {
+  resp = "";
   String url = cfg.url;
   while (url.endsWith("/")) url.remove(url.length() - 1);
-  url += RPC_PATH;
-
+  url += path;
   WiFiClientSecure client;
   client.setCACert(SUPABASE_ROOT_CAS);
   HTTPClient http;
   http.setTimeout(20000);
-  if (!http.begin(client, url)) { msg = "bad URL"; return false; }
+  if (!http.begin(client, url)) return -100;
   http.addHeader("Content-Type", "application/json");
   http.addHeader("apikey", cfg.key);
   // Legacy anon keys are JWTs and also go in Authorization. New sb_publishable_
   // keys must only go in the apikey header.
   if (cfg.key.startsWith("eyJ")) http.addHeader("Authorization", "Bearer " + cfg.key);
   int code = http.POST(body);
-  String resp = code > 0 ? http.getString() : String();
+  if (code > 0) resp = http.getString();
   http.end();
-
-  bool ok = code == 200 && (resp.indexOf("\"ok\":true") >= 0 || resp.indexOf("\"ok\": true") >= 0);
-  if (ok) {
-    noteCloud(200);
-    msg = "sent " + clockStr(time(nullptr));
-    weekDirty = true;
-    weekDirtyMs = millis();
-  } else {
-    if (resp.indexOf("\"token\"") >= 0) msg = "wrong token";
-    else if (code == 401) msg = "wrong API key";
-    else if (code == 404) msg = "run SQL setup";
-    else msg = "error " + String(code);
-    noteCloud(code > 0 ? (code == 200 ? 400 : code) : code, msg.c_str());
-    Serial.printf("Send failed: HTTP %d %s\n", code, resp.substring(0, 200).c_str());
-  }
-  return ok;
+  if (code != 200) Serial.printf("%s: HTTP %d %s\n", path, code, resp.substring(0, 200).c_str());
+  return code;
 }
 
+static bool deliver(JsonDocument &doc, const char *key, bool important, uint32_t atMs);
+
+// A reading of the Atom's own inlets (only with "This Atom also reads a machine")
 static bool doSend() {
   JsonDocument doc;
   JsonObject p = doc["payload"].to<JsonObject>();
-  p["token"] = cfg.token;
   p["machine"] = cfg.machine;
   p["kind"] = "washer";  // washer | boiler | canteen | other (used when the device is first seen)
   p["device"] = WiFi.macAddress();
@@ -407,7 +402,7 @@ static bool doSend() {
   p["boot"] = bootId;
   p["seq"] = ++sendSeq;
   p["uptime_s"] = (uint32_t)(millis() / 1000);
-  p["rssi"] = WiFi.RSSI();
+  if (WiFi.status() == WL_CONNECTED) p["rssi"] = WiFi.RSSI();
   JsonArray arr = p["channels"].to<JsonArray>();
   for (int i = 0; i < NUM_CH; i++) {
     JsonObject o = arr.add<JsonObject>();
@@ -417,9 +412,8 @@ static bool doSend() {
     o["lpp"] = cfg.ch[i].lpp;
     o["litres"] = litres(i);
   }
-  bool ok = postReading(doc, lastSendMsg);
-  lastSendOk = ok;
-  if (ok) lastSendOkAt = time(nullptr);
+  bool ok = deliver(doc, WiFi.macAddress().c_str(), false, millis());
+  lastSendMsg = ok ? "kept " + clockStr(time(nullptr)) + ", sending" : String("flash full");
   return ok;
 }
 
@@ -726,11 +720,246 @@ static void setNodeStatus(const uint8_t *mac, const String &msg) {
   portEXIT_CRITICAL(&nodesMux);
 }
 
+// ----------------------------------------------------------------------------
+// Readings waiting to be sent (see backlog.h)
+// Every reading is first kept in the flash with the time it was received, then
+// sent from there, oldest first (up to 25 per call), when Supabase can be
+// reached. Supabase stores it at that time ("at"), not at the time it arrives.
+// ----------------------------------------------------------------------------
+static Backlog backlog;
+static const size_t BACKLOG_MAX_BYTES = 1024UL * 1024;  // ~4000 readings (LittleFS partition: 1.5 MB)
+static const int BATCH_MAX = 25;
+static const size_t BATCH_BYTES = 9000;
+static const uint32_t HEARTBEAT_MS = 10UL * 60 * 1000;
+static bool batchRpc = true;        // submit_readings exists (false: older SQL, one reading per call)
+static bool singleNext = false;     // the last batch was refused: try the first reading alone
+static uint32_t flushWaitUntil = 0; // millis() before which no new attempt is made
+static volatile uint32_t backlogSent = 0;
+
+static bool clockOk() { return time(nullptr) > 1700000000; }
+
+// A long outage fills the flash: then the plain readings of one meter are kept
+// further apart (every reading while it is nearly empty, then one per 5 / 15 /
+// 30 / 60 min). The totals are cumulative, so no water is lost, only detail.
+// Start / stop events are always kept.
+static uint32_t backlogSpacingMs() {
+  float f = backlog.fill();
+  if (f < 0.10f) return 0;
+  if (f < 0.25f) return 5UL * 60000;
+  if (f < 0.50f) return 15UL * 60000;
+  if (f < 0.75f) return 30UL * 60000;
+  return 60UL * 60000;
+}
+
+// Per meter: when its last reading was kept, and the newest one not kept yet
+// (it is kept when its turn comes, so the latest totals always get through)
+struct PendingReading {
+  char key[24];
+  uint32_t storedMs;
+  bool has;
+  std::string data;
+};
+static const int PENDING_SLOTS = MAX_NODES + 2;
+static PendingReading pending[PENDING_SLOTS];
+
+static bool backlogPush(const std::string &d) { return backlog.push((const uint8_t *)d.data(), d.size()); }
+
+static PendingReading &pendingSlot(const char *key) {
+  int freeI = -1, oldest = 0;
+  for (int i = 0; i < PENDING_SLOTS; i++) {
+    if (pending[i].key[0] && strcmp(pending[i].key, key) == 0) return pending[i];
+    if (!pending[i].key[0] && freeI < 0) freeI = i;
+    if (pending[i].storedMs < pending[oldest].storedMs) oldest = i;
+  }
+  PendingReading &s = pending[freeI >= 0 ? freeI : oldest];
+  if (s.has) backlogPush(s.data);  // slot reused: keep what it held
+  strncpy(s.key, key, sizeof s.key - 1);
+  s.key[sizeof s.key - 1] = 0;
+  s.storedMs = 0;
+  s.has = false;
+  s.data.clear();
+  return s;
+}
+
+// Keep one reading (doc["payload"], without the token) to be sent.
+// key: the meter (MAC). important: always kept (start / stop events).
+// atMs: millis() when the reading was received. False = no room.
+static bool deliver(JsonDocument &doc, const char *key, bool important, uint32_t atMs) {
+  JsonObject p = doc["payload"].as<JsonObject>();
+  p.remove("token");
+  if (clockOk()) {
+    p["at"] = (uint32_t)(time(nullptr) - (time_t)((millis() - atMs) / 1000));
+  } else {  // no Internet time yet: worked out later (same power-up only)
+    p["_ms"] = atMs;
+    p["_b"] = bootId;
+  }
+  size_t n = measureMsgPack(p);
+  if (!n || n > Backlog::REC_MAX) return false;
+  std::string buf(n, '\0');
+  serializeMsgPack(p, &buf[0], n);
+
+  PendingReading &s = pendingSlot(key);
+  uint32_t gap = backlogSpacingMs();
+  if (important || !gap || !s.storedMs || millis() - s.storedMs >= gap) {
+    s.has = false;  // a newer reading: it replaces the one waiting
+    s.data.clear();
+    s.storedMs = millis() | 1;
+    return backlogPush(buf);
+  }
+  s.data.swap(buf);
+  s.has = true;
+  return true;
+}
+
+// Keep the waiting readings whose turn has come
+static void flushPending() {
+  uint32_t gap = backlogSpacingMs();
+  for (int i = 0; i < PENDING_SLOTS; i++) {
+    PendingReading &s = pending[i];
+    if (!s.has || (gap && millis() - s.storedMs < gap)) continue;
+    backlogPush(s.data);
+    s.has = false;
+    s.data.clear();
+    s.storedMs = millis() | 1;
+  }
+}
+
+// A reading kept before the clock was set: its time, if it can be worked out
+static void fixTime(JsonObject o) {
+  if (o["_ms"].isNull()) return;
+  if (o["_b"].as<uint32_t>() == bootId && clockOk())
+    o["at"] = (uint32_t)(time(nullptr) - (time_t)((millis() - o["_ms"].as<uint32_t>()) / 1000));
+  o.remove("_ms");
+  o.remove("_b");
+}
+
+// Send what is waiting, oldest first. clockWaited: the Internet clock had its
+// chance (readings kept before it was set get their time from it).
+static void flushBacklog(bool clockWaited) {
+  if (!backlog.count() || (int32_t)(millis() - flushWaitUntil) < 0) return;
+  if (!clockOk() && !clockWaited) return;
+  if (cfg.url.isEmpty() || cfg.key.isEmpty() || cfg.token.isEmpty()) {
+    noteCloud(400, cfg.url.isEmpty() ? "no URL" : cfg.key.isEmpty() ? "no API key" : "no token");
+    flushWaitUntil = millis() + 60000;
+    return;
+  }
+  for (int round = 0; round < 4 && backlog.count(); round++) {
+    bool single = !batchRpc || singleNext;
+    JsonDocument items;
+    JsonArray arr = items.to<JsonArray>();
+    String macs[BATCH_MAX];
+    int nMacs = 0;
+    Backlog::Pos pos;
+    int n = backlog.peek(single ? 1 : BATCH_MAX, BATCH_BYTES, [&](const uint8_t *d, size_t len) {
+      JsonDocument rec;
+      if (deserializeMsgPack(rec, d, len) || !rec.is<JsonObject>()) {
+        arr.add<JsonObject>();  // damaged: Supabase skips it
+        return true;
+      }
+      JsonObject o = rec.as<JsonObject>();
+      fixTime(o);
+      String mac = o["device"] | "";
+      bool seen = false;
+      for (int i = 0; i < nMacs && !seen; i++) seen = macs[i] == mac;
+      if (!seen && nMacs < BATCH_MAX) macs[nMacs++] = mac;
+      arr.add(o);
+      return true;
+    }, pos);
+    if (!n) return;
+
+    JsonDocument req;
+    if (single) {
+      req["payload"] = arr[0];
+      req["payload"]["token"] = cfg.token;
+    } else {
+      req["payload"]["token"] = cfg.token;
+      req["payload"]["items"] = arr;
+    }
+    String body, resp;
+    serializeJson(req, body);
+    int code = rpcPost(single ? RPC_PATH : RPC_BATCH_PATH, body, resp);
+    JsonDocument r;
+    bool parsed = code == 200 && !deserializeJson(r, resp) && r.is<JsonObject>();
+    bool ok = parsed && r["ok"] == true;
+    String err = parsed ? String(r["error"] | "") : String();
+
+    if (ok || (parsed && single && err != "token")) {
+      // Stored (or, alone, refused for good: a bad reading must not block the others)
+      if (!ok) Serial.printf("Backlog: reading refused by Supabase (%s), skipped\n", err.c_str());
+      backlog.commit(pos);
+      backlogSent += n;
+      singleNext = false;
+      noteCloud(200);
+      weekDirty = true;
+      weekDirtyMs = millis();
+      String msg = "sent " + clockStr(time(nullptr));
+      String me = WiFi.macAddress();
+      for (int i = 0; i < nMacs; i++) {
+        if (macs[i] == me) { lastSendMsg = msg; lastSendOk = true; lastSendOkAt = time(nullptr); continue; }
+        uint8_t m[6];
+        if (sscanf(macs[i].c_str(), "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) == 6)
+          setNodeStatus(m, backlog.count() ? String("sending backlog") : msg);
+      }
+      if (n > 1 || backlog.count()) Serial.printf("Backlog: %d sent, %lu waiting\n", n, (unsigned long)backlog.count());
+      continue;
+    }
+    // Not sent: try again later
+    if (code == 404 && !single) {  // older SQL without submit_readings: one by one
+      Serial.println("Backlog: submit_readings missing (run 20261211000000_offline_backlog.sql), sending one by one");
+      batchRpc = false;
+      continue;
+    }
+    if (code <= 0) {
+      noteCloud(code);
+      flushWaitUntil = millis() + 30000;
+    } else {
+      String msg = err == "token" ? "wrong token" : code == 401 ? "wrong API key" : code == 404 ? "run SQL setup" : "error " + String(code);
+      noteCloud(code == 200 ? 400 : code, msg.c_str());
+      if (!single && err != "token" && code != 401) {
+        singleNext = true;  // something in this batch: try the first one alone
+        flushWaitUntil = millis() + 5000;
+      } else {
+        flushWaitUntil = millis() + 60000;
+      }
+      if (cfg.ownMeter) { lastSendMsg = msg; lastSendOk = false; }
+    }
+    return;
+  }
+}
+
+// "Still here" to Supabase every 10 min (for the e-mail alert when the Atom goes silent)
+static void maybeHeartbeat() {
+  static uint32_t last = 0;
+  static bool done = false;
+  if (done && millis() - last < HEARTBEAT_MS) return;
+  if (cfg.url.isEmpty() || cfg.key.isEmpty() || cfg.token.isEmpty()) return;
+  JsonDocument d;
+  JsonObject p = d["payload"].to<JsonObject>();
+  p["token"] = cfg.token;
+  p["report"] = "heartbeat";
+  p["device"] = WiFi.macAddress();
+  p["machine"] = cfg.machine;
+  p["fw"] = FW_VERSION;
+  p["ip"] = WiFi.localIP().toString();
+  p["backlog"] = backlog.count();
+  String body, resp;
+  serializeJson(d, body);
+  int code = rpcPost(RPC_PATH, body, resp);
+  done = true;
+  last = millis();
+  if (code <= 0) {
+    noteCloud(code);
+    last = millis() - HEARTBEAT_MS + 60000;  // again in 1 min
+  } else if (code == 200 && resp.indexOf("\"ok\":true") >= 0) {
+    noteCloud(200);
+  }  // older SQL answers "payload": nothing to show
+}
+
 // Called by the sender task: upload what the readers sent
 static void uploadNodeReadings() {
   if (!upQueue) return;
   RxItem it;
-  while (WiFi.status() == WL_CONNECTED && xQueueReceive(upQueue, &it, 0) == pdTRUE) {
+  while (xQueueReceive(upQueue, &it, 0) == pdTRUE) {  // with or without Internet: kept until sent
     JsonDocument doc;
     JsonObject p = doc["payload"].to<JsonObject>();
     p["machine"] = it.r.machine;
@@ -758,25 +987,25 @@ static void uploadNodeReadings() {
       o["lpp"] = it.r.ch[c].lpp;
       o["litres"] = (double)it.r.ch[c].pulses * (double)it.r.ch[c].lpp;
     }
-    // Machine running: state now and each start / stop, as "seconds ago" (the
-    // reader's clock only counts from its power-up; Supabase turns it into a time)
+    // Machine running: state now and each start / stop, as "seconds ago" counted
+    // back from when the Atom received the reading ("at"; the reader's clock only
+    // counts from its power-up; Supabase turns it into a time)
     if ((it.r.run & LINK_RUN_IN_USE) || it.offN || it.backN) {
       JsonObject run = p["run"].to<JsonObject>();
       if (it.r.run & LINK_RUN_IN_USE) run["active"] = (it.r.run & LINK_RUN_ACTIVE) != 0;
       JsonArray evs = run["events"].to<JsonArray>();
-      uint32_t waited = (millis() - it.rxMs) / 1000;  // time in the Atom's queue
       if (it.offN) {  // switched off since the last time we heard it
         JsonObject o = evs.add<JsonObject>();
         o["n"] = it.offN;
         o["on"] = false;
         o["power_off"] = true;
-        o["ago_s"] = it.offAgoS + waited;
+        o["ago_s"] = it.offAgoS;
       }
       if (it.backN) {  // back after a silence that was reported as "off" (no restart)
         JsonObject o = evs.add<JsonObject>();
         o["n"] = it.backN;
         o["on"] = (it.r.run & LINK_RUN_ACTIVE) != 0;
-        o["ago_s"] = waited;
+        o["ago_s"] = 0;
       }
       for (int e = 0; e < it.r.nev; e++) {
         const LinkRunEvent &ev = it.r.ev[e];
@@ -784,12 +1013,13 @@ static void uploadNodeReadings() {
         o["n"] = ev.n;
         o["on"] = (ev.on & LINK_EV_ON) != 0;
         if (ev.on & LINK_EV_POWERUP) o["power_up"] = true;
-        o["ago_s"] = (it.r.uptime_s >= ev.t_s ? it.r.uptime_s - ev.t_s : 0) + waited;
+        o["ago_s"] = it.r.uptime_s >= ev.t_s ? it.r.uptime_s - ev.t_s : 0;
       }
     }
-    String msg;
-    postReading(doc, msg);
-    setNodeStatus(it.mac, msg);
+    // Start / stop events are always kept; plain readings may be spaced out in a long outage
+    bool important = it.r.nev || it.offN || it.backN;
+    bool ok = deliver(doc, macStr(it.mac).c_str(), important, it.rxMs);
+    setNodeStatus(it.mac, !ok ? String("flash full") : cloudState == CLOUD_OK ? String("sending") : String("kept (offline)"));
   }
 }
 
@@ -1047,10 +1277,9 @@ static void reportSilentNodes() {
     o["on"] = false;
     o["power_off"] = true;
     o["ago_s"] = (now - n.lastSeenMs) / 1000;
-    String msg;
-    bool ok = postReading(doc, msg);
-    Serial.printf("Reader %s (%s) silent for %lu s: machine off -> %s\n", macStr(n.mac).c_str(), machine,
-                  (unsigned long)((now - n.lastSeenMs) / 1000), msg.c_str());
+    bool ok = deliver(doc, macStr(n.mac).c_str(), true, now);
+    Serial.printf("Reader %s (%s) silent for %lu s: machine off%s\n", macStr(n.mac).c_str(), machine,
+                  (unsigned long)((now - n.lastSeenMs) / 1000), ok ? "" : " (not kept: flash full)");
     portENTER_CRITICAL(&nodesMux);
     if (nodes[i].used && memcmp(nodes[i].mac, n.mac, 6) == 0 && nodes[i].lastSeenMs == n.lastSeenMs) {
       nodes[i].offTryMs = now ? now : 1;
@@ -1107,24 +1336,31 @@ static void maybeCheckCloud() {
 
 static void sendTask(void *) {
   uint32_t connectedAt = 0;
-  uint32_t lastAttempt = 0;
-  bool firstDone = false;
+  uint32_t lastOwn = 0;
+  bool firstOwn = false;
   for (;;) {
+    // The Atom's own inlets: a reading every interval, with or without Internet
+    if (cfg.ownMeter && !configMode) {
+      uint32_t interval = (uint32_t)cfg.intervalMin * 60000UL;
+      bool due = (!firstOwn && millis() >= FIRST_SEND_DELAY_MS) || (firstOwn && millis() - lastOwn >= interval);
+      if (due || sendRequested) {
+        firstOwn = true;
+        lastOwn = millis();
+        doSend();
+      }
+    }
+    if (sendRequested) { sendRequested = false; flushWaitUntil = millis(); }  // "Send now": try again at once
+    uploadNodeReadings();  // into the backlog (flash) first, then sent from there
+    flushPending();
     if (!configMode && WiFi.status() == WL_CONNECTED) {
       if (connectedAt == 0) connectedAt = millis();
-      uint32_t interval = (uint32_t)cfg.intervalMin * 60000UL;
-      bool due = (!firstDone && millis() - connectedAt >= FIRST_SEND_DELAY_MS) ||
-                 (firstDone && millis() - lastAttempt >= interval);
-      if (due || sendRequested) {
-        sendRequested = false;
-        firstDone = true;
-        lastAttempt = millis();
-        if (cfg.ownMeter) doSend();
-      }
-      uploadNodeReadings();
       reportSilentNodes();
-      maybeFetchWeek();
-      if (millis() - connectedAt >= 3000) maybeCheckCloud();  // let DNS settle after connecting
+      if (millis() - connectedAt >= 3000) {  // let DNS settle after connecting
+        flushBacklog(millis() - connectedAt >= 120000);
+        maybeHeartbeat();
+        maybeFetchWeek();
+        maybeCheckCloud();
+      }
     } else {
       connectedAt = 0;
       if (cloudState != CLOUD_UNKNOWN) { cloudState = CLOUD_UNKNOWN; cloudCheckedMs = 0; }  // check again when Wi-Fi is back
@@ -1195,7 +1431,11 @@ static void handleRoot() {
   }
   h += "<div class='muted'>Wi-Fi: " +
        (WiFi.status() == WL_CONNECTED ? esc(WiFi.SSID()) + " (" + WiFi.localIP().toString() + ", " + String(WiFi.RSSI()) + " dBm)" : String("not connected")) +
-       " &middot; last send: " + esc(lastSendMsg) + "</div>";
+       (cfg.ownMeter ? " &middot; last send: " + esc(lastSendMsg) : String("")) + "</div>";
+  h += "<div class='muted'>Readings waiting to be sent: " + String(backlog.count()) +
+       (backlog.inFlash() ? " (kept in flash, " + String((int)(backlog.fill() * 100)) + "% full)" : String(" (RAM only: no LittleFS partition)")) +
+       " &middot; sent from the backlog since start-up: " + String(backlogSent) +
+       (backlog.dropped() ? " &middot; <b>" + String(backlog.dropped()) + " dropped (flash full)</b>" : String("")) + "</div>";
 
   // Readers heard over ESP-NOW
   if (cfg.gateway) {
@@ -1662,8 +1902,16 @@ static void drawGateway() {
     // ---- list of machines
     canvas.drawString("This week", 2, 0);
     canvas.setTextDatum(TR_DATUM);
-    canvas.setTextColor(0x8410);
-    canvas.drawString(String(n), 126, 0);
+    uint32_t waiting = backlog.count();
+    if (waiting && (cloudState != CLOUD_OK || waiting > 10)) {  // readings kept while offline, still to be sent
+      canvas.setFont(&fonts::Font0);
+      canvas.setTextColor(TFT_ORANGE);
+      canvas.drawString(String(waiting) + " kept", 126, 4);
+      canvas.setFont(&fonts::Font2);
+    } else {
+      canvas.setTextColor(0x8410);
+      canvas.drawString(String(n), 126, 0);
+    }
     canvas.setTextDatum(TL_DATUM);
     canvas.drawFastHLine(0, 17, 128, 0x4208);
     canvas.setFont(&fonts::Font0);
@@ -1863,6 +2111,7 @@ void setup() {
   if (cfg.gateway) loadNodes();
   loadCounts();
   setupCounting();
+  backlog.begin(BACKLOG_MAX_BYTES);  // readings not sent yet (kept across restarts)
 
   prefs.begin("cfg", true);
   bool forceAP = prefs.getBool("forceAP", false);
@@ -1876,7 +2125,7 @@ void setup() {
   else startStation();
 
   setupServer();
-  xTaskCreatePinnedToCore(sendTask, "sender", 8192, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(sendTask, "sender", 16384, nullptr, 1, nullptr, 0);
 }
 
 void loop() {
@@ -1939,6 +2188,12 @@ void loop() {
     startGateway();
   }
   wasConnected = conn;
+  // No Wi-Fi for a minute after power-up (router down): listen to the readers
+  // anyway, their readings are kept until the Internet is back
+  if (!conn && !configMode && !gatewayRunning && cfg.gateway && millis() > 60000) {
+    Serial.println("No Wi-Fi yet: starting the gateway anyway");
+    startGateway();
+  }
 
   static uint32_t lastDraw = 0;
   if (screenOn && millis() - lastDraw >= 200) {
