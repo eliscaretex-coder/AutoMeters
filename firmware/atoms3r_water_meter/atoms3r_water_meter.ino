@@ -19,6 +19,9 @@
 //  Screen, per inlet: litres used this week (Monday to Sunday, from
 //  Supabase, the same numbers as the web page), the total litres and the
 //  counter (pulses, the number to compare with the 7111).
+//  Bottom bar = Internet status: green ONLINE (Wi-Fi and Supabase OK), red
+//  blinking NO WI-FI / NO INTERNET, orange when Supabase refuses (the reason,
+//  e.g. "wrong token"), grey CONNECTING. On a reader's page: the dot at the top.
 //
 //  Gateway: the Atom listens for the battery meter readers (XIAO
 //  ESP32-C6) over ESP-NOW, answers them and forwards their readings to
@@ -54,7 +57,7 @@
 #include <freertos/queue.h>
 #include "supabase_roots.h"
 
-#define FW_VERSION "2.7.0"
+#define FW_VERSION "2.8.0"
 
 // ----------------------------------------------------------------------------
 // Supabase project, publishable key and ingest token
@@ -312,6 +315,29 @@ static bool lastSendOk = false;
 static uint32_t sendSeq = 0;
 static uint32_t bootId = 0;
 
+// Internet status for the screen: the result of the last exchange with Supabase
+// (uploads, the "this week" fetch, or a small check every 2 min when idle).
+enum CloudState : uint8_t { CLOUD_UNKNOWN, CLOUD_OK, CLOUD_ERROR, CLOUD_DOWN };
+static volatile uint8_t cloudState = CLOUD_UNKNOWN;  // CLOUD_ERROR: Supabase answered, but refused
+static volatile uint32_t cloudCheckedMs = 0;         // millis() of the last exchange (0 = none yet)
+static char cloudMsg[24] = "";                       // why, for CLOUD_ERROR
+static portMUX_TYPE cloudMux = portMUX_INITIALIZER_UNLOCKED;
+
+// code: HTTP status (<= 0 = Supabase could not be reached). msg: short reason when refused.
+static void noteCloud(int code, const char *msg = nullptr) {
+  portENTER_CRITICAL(&cloudMux);
+  if (code <= 0) cloudState = CLOUD_DOWN;
+  else if (code >= 200 && code < 300) cloudState = CLOUD_OK;
+  else {
+    cloudState = CLOUD_ERROR;
+    if (msg) strncpy(cloudMsg, msg, sizeof cloudMsg - 1);
+    else snprintf(cloudMsg, sizeof cloudMsg, "error %d", code);
+    cloudMsg[sizeof cloudMsg - 1] = 0;
+  }
+  cloudCheckedMs = millis();
+  portEXIT_CRITICAL(&cloudMux);
+}
+
 // This week's usage is read back from Supabase after uploads (see "This week" below)
 static volatile bool weekDirty = true;     // fetch again soon
 static volatile uint32_t weekDirtyMs = 0;  // when it became dirty
@@ -327,9 +353,10 @@ static String clockStr(time_t t) {
 
 // POST one {"payload": {...}} to submit_reading. msg gets a short result.
 static bool postReading(JsonDocument &doc, String &msg) {
-  if (cfg.url.isEmpty()) { msg = "no URL"; return false; }
-  if (cfg.key.isEmpty()) { msg = "no API key"; return false; }
-  if (cfg.token.isEmpty()) { msg = "no token"; return false; }
+  if (cfg.url.isEmpty()) msg = "no URL";
+  else if (cfg.key.isEmpty()) msg = "no API key";
+  else if (cfg.token.isEmpty()) msg = "no token";
+  if (cfg.url.isEmpty() || cfg.key.isEmpty() || cfg.token.isEmpty()) { noteCloud(400, msg.c_str()); return false; }
   doc["payload"]["token"] = cfg.token;
   String body;
   serializeJson(doc, body);
@@ -354,6 +381,7 @@ static bool postReading(JsonDocument &doc, String &msg) {
 
   bool ok = code == 200 && (resp.indexOf("\"ok\":true") >= 0 || resp.indexOf("\"ok\": true") >= 0);
   if (ok) {
+    noteCloud(200);
     msg = "sent " + clockStr(time(nullptr));
     weekDirty = true;
     weekDirtyMs = millis();
@@ -362,6 +390,7 @@ static bool postReading(JsonDocument &doc, String &msg) {
     else if (code == 401) msg = "wrong API key";
     else if (code == 404) msg = "run SQL setup";
     else msg = "error " + String(code);
+    noteCloud(code > 0 ? (code == 200 ? 400 : code) : code, msg.c_str());
     Serial.printf("Send failed: HTTP %d %s\n", code, resp.substring(0, 200).c_str());
   }
   return ok;
@@ -818,6 +847,7 @@ static bool supabaseGet(const String &pathAndQuery, JsonDocument &doc) {
   if (cfg.key.startsWith("eyJ")) http.addHeader("Authorization", "Bearer " + cfg.key);
   http.addHeader("Accept", "application/json");
   int code = http.GET();
+  noteCloud(code);
   bool ok = false;
   if (code == 200) ok = !deserializeJson(doc, http.getString()) && doc.is<JsonArray>();
   else Serial.printf("Week fetch: HTTP %d for %s\n", code, pathAndQuery.c_str());
@@ -873,6 +903,7 @@ static int fetchWeekRpc(const char *mon) {
   http.addHeader("apikey", cfg.key);
   if (cfg.key.startsWith("eyJ")) http.addHeader("Authorization", "Bearer " + cfg.key);
   int code = http.POST(body);
+  if (code != 404) noteCloud(code);  // 404: older SQL, the views are tried next
   JsonDocument doc;
   bool ok = code == 200 && !deserializeJson(doc, http.getString()) && doc.is<JsonArray>();
   if (code != 200) Serial.printf("Week fetch: HTTP %d from device_week\n", code);
@@ -1045,6 +1076,35 @@ static void startGateway() {
   Serial.printf("Gateway on: listening for readers on channel %d\n", (int)WiFi.channel());
 }
 
+// When nothing else talked to Supabase for a while, check it is still reachable,
+// so the screen shows a lost Internet connection within a couple of minutes.
+static const uint32_t CLOUD_CHECK_MS = 2UL * 60 * 1000;
+static const uint32_t CLOUD_RETRY_MS = 30UL * 1000;  // faster while it is down
+static void maybeCheckCloud() {
+  uint32_t every = cloudState == CLOUD_DOWN || cloudState == CLOUD_UNKNOWN ? CLOUD_RETRY_MS : CLOUD_CHECK_MS;
+  if (cloudCheckedMs && millis() - cloudCheckedMs < every) return;
+  if (cfg.url.isEmpty()) { noteCloud(400, "no URL"); return; }
+  String url = cfg.url;
+  while (url.endsWith("/")) url.remove(url.length() - 1);
+  url += "/auth/v1/health";
+  WiFiClientSecure client;
+  client.setCACert(SUPABASE_ROOT_CAS);
+  HTTPClient http;
+  http.setTimeout(10000);
+  if (!http.begin(client, url)) { noteCloud(400, "bad URL"); return; }
+  if (cfg.key.length()) http.addHeader("apikey", cfg.key);
+  int code = http.GET();
+  http.end();
+  if (code <= 0) {
+    Serial.printf("Internet check: Supabase not reachable (%d)\n", code);
+    noteCloud(code);
+  } else if (cloudState != CLOUD_ERROR) {
+    noteCloud(200);  // it answered: the Internet works (a refused upload keeps showing until one succeeds)
+  } else {
+    cloudCheckedMs = millis();
+  }
+}
+
 static void sendTask(void *) {
   uint32_t connectedAt = 0;
   uint32_t lastAttempt = 0;
@@ -1064,8 +1124,10 @@ static void sendTask(void *) {
       uploadNodeReadings();
       reportSilentNodes();
       maybeFetchWeek();
+      if (millis() - connectedAt >= 3000) maybeCheckCloud();  // let DNS settle after connecting
     } else {
       connectedAt = 0;
+      if (cloudState != CLOUD_UNKNOWN) { cloudState = CLOUD_UNKNOWN; cloudCheckedMs = 0; }  // check again when Wi-Fi is back
     }
     saveNodesIfDirty();
     vTaskDelay(pdMS_TO_TICKS(500));
@@ -1456,6 +1518,85 @@ static String fmtLitres(double l) {
   return String((unsigned long)(l + 0.5)) + " L";
 }
 
+// Internet status, the same everywhere: Wi-Fi + reaching Supabase.
+//   green  ONLINE       Wi-Fi and Supabase OK
+//   red    NO WI-FI     not connected to the Wi-Fi
+//   red    NO INTERNET  on the Wi-Fi, but Supabase cannot be reached
+//   orange <reason>     on the Internet, but Supabase refused (wrong token, ...)
+//   grey   CONNECTING   on the Wi-Fi, first check still running
+static uint16_t netColor(String &label, String &detail) {
+  detail = "";
+  if (WiFi.status() != WL_CONNECTED) { label = "NO WI-FI"; return TFT_RED; }
+  uint8_t stt;
+  portENTER_CRITICAL(&cloudMux);
+  stt = cloudState;
+  detail = cloudMsg;
+  portEXIT_CRITICAL(&cloudMux);
+  switch (stt) {
+    case CLOUD_OK:    label = "ONLINE"; detail = ""; return TFT_GREEN;
+    case CLOUD_DOWN:  label = "NO INTERNET"; detail = ""; return TFT_RED;
+    case CLOUD_ERROR: label = detail.length() ? detail : String("SUPABASE ERROR"); detail = ""; return TFT_ORANGE;
+    default:          label = "CONNECTING"; detail = ""; return 0x8410;
+  }
+}
+
+// Wi-Fi signal: 0..4 bars
+static int wifiBars() {
+  if (WiFi.status() != WL_CONNECTED) return 0;
+  int r = WiFi.RSSI();
+  return r >= -55 ? 4 : r >= -67 ? 3 : r >= -78 ? 2 : 1;
+}
+
+// Bottom bar (y 112..127): coloured by the Internet status, Wi-Fi bars, label, and
+// on the right the clock (or the reason when Supabase refuses).
+static void drawNetBar(const String &extra) {
+  String label, detail;
+  uint16_t col = netColor(label, detail);
+  bool red = col == TFT_RED;
+  // Offline blinks slowly so it is noticed from across the room
+  if (red && (millis() / 700) % 2) col = 0x8000;
+  uint16_t ink = (col == TFT_GREEN || col == TFT_ORANGE) ? TFT_BLACK : TFT_WHITE;
+  canvas.fillRoundRect(0, 112, 128, 16, 3, col);
+  // Wi-Fi bars
+  int bars = wifiBars();
+  for (int b = 0; b < 4; b++) {
+    int h = 3 + b * 3;
+    if (b < bars) canvas.fillRect(3 + b * 3, 125 - h, 2, h, ink);
+    else canvas.drawFastHLine(3 + b * 3, 124, 2, ink);
+  }
+  if (WiFi.status() != WL_CONNECTED) {  // a cross over the bars
+    canvas.drawLine(3, 114, 13, 124, ink);
+    canvas.drawLine(3, 124, 13, 114, ink);
+  }
+  canvas.setTextColor(ink);
+  canvas.setTextDatum(ML_DATUM);
+  canvas.setFont(&fonts::Font0);
+  String right = clockStr(time(nullptr));
+  int rightW = canvas.textWidth(right) + 4;
+  canvas.setFont(&fonts::Font2);
+  if (17 + canvas.textWidth(label) + rightW > 125) canvas.setFont(&fonts::Font0);
+  if (17 + canvas.textWidth(label) + rightW > 125) { right = ""; rightW = 0; }  // a long reason: no clock
+  while (label.length() > 1 && 17 + canvas.textWidth(label) > 125) label.remove(label.length() - 1);
+  canvas.drawString(label, 17, 120);
+  int x = 17 + canvas.textWidth(label) + 4;
+  canvas.setFont(&fonts::Font0);
+  canvas.setTextDatum(MR_DATUM);
+  canvas.drawString(right, 125, 120);
+  // Something extra (e.g. the gateway channel) only when it fits
+  if (extra.length() && x + canvas.textWidth(extra) + rightW <= 125) {
+    canvas.setTextDatum(ML_DATUM);
+    canvas.drawString(extra, x, 120);
+  }
+  canvas.setTextDatum(TL_DATUM);
+}
+
+// Small status dot for a header (same colours as the bar)
+static void drawNetDot(int x, int y) {
+  String label, detail;
+  uint16_t col = netColor(label, detail);
+  canvas.fillCircle(x, y, 4, col);
+}
+
 // One inlet row, 28 px high:
 //   [C]  week          1234 L     <- litres used this week (Mon-Sun)
 //        tot 45678 L   0045678    <- total litres | counter (compare with the 7111)
@@ -1569,11 +1710,16 @@ static void drawGateway() {
     strncpy(name, m.machine, sizeof name);
     name[33] = 0;
     String title = name;
-    while (title.length() > 1 && canvas.textWidth(title) > 100) title.remove(title.length() - 1);
+    String pg = String(gwPage) + "/" + String(n);
+    canvas.setTextDatum(TR_DATUM);
+    int pgW = canvas.textWidth(pg);
+    while (title.length() > 1 && canvas.textWidth(title) > 128 - pgW - 18) title.remove(title.length() - 1);
+    canvas.setTextDatum(TL_DATUM);
     canvas.drawString(title, 2, 0);
+    drawNetDot(126 - pgW - 7, 8);  // Internet status (green = online)
     canvas.setTextDatum(TR_DATUM);
     canvas.setTextColor(0x8410);
-    canvas.drawString(String(gwPage) + "/" + String(n), 126, 0);
+    canvas.drawString(pg, 126, 0);
     canvas.drawFastHLine(0, 17, 128, 0x4208);
     String mac = macStr(m.mac);
     g_inletOffText = m.heard ? "off" : "wait";
@@ -1608,14 +1754,7 @@ static void drawGateway() {
   }
 
   // footer for the list page
-  canvas.setFont(&fonts::Font0);
-  canvas.drawFastHLine(0, 112, 128, 0x4208);
-  if (WiFi.status() != WL_CONNECTED) { canvas.setTextColor(TFT_ORANGE); canvas.drawString("no Wi-Fi", 2, 117); }
-  else { canvas.setTextColor(TFT_GREENYELLOW); canvas.drawString("gateway ch " + String((int)WiFi.channel()), 2, 117); }
-  canvas.setTextColor(0x8410);
-  canvas.setTextDatum(TR_DATUM);
-  canvas.drawString(clockStr(time(nullptr)), 126, 117);
-  canvas.setTextDatum(TL_DATUM);
+  drawNetBar(WiFi.status() == WL_CONNECTED ? "ch " + String((int)WiFi.channel()) : String(""));
   canvas.pushSprite(0, 0);
 }
 
@@ -1659,18 +1798,7 @@ static void drawScreen() {
   canvas.setTextDatum(TL_DATUM);
 
   // Footer: network and sending
-  canvas.drawFastHLine(0, 112, 128, 0x4208);
-  canvas.setFont(&fonts::Font0);
-  String foot;
-  uint16_t col = TFT_WHITE;
-  if (WiFi.status() != WL_CONNECTED) { foot = "no Wi-Fi"; col = TFT_ORANGE; }
-  else { foot = lastSendMsg; col = lastSendOk ? TFT_GREENYELLOW : (lastSendMsg == "waiting" ? TFT_WHITE : TFT_ORANGE); }
-  canvas.setTextColor(col);
-  canvas.drawString(foot, 2, 117);
-  canvas.setTextColor(0x8410);
-  canvas.setTextDatum(TR_DATUM);
-  canvas.drawString(clockStr(time(nullptr)), 126, 117);
-  canvas.setTextDatum(TL_DATUM);
+  drawNetBar("");
   canvas.pushSprite(0, 0);
 }
 
