@@ -24,6 +24,58 @@
 create extension if not exists pg_cron with schema pg_catalog;
 create extension if not exists pg_net with schema extensions;
 
+-- ---------------------------------------------------------------------------
+-- machine_events (start / stop of the machines): created here too, empty, when
+-- 20261127000000_machine_running.sql was never run, because submit_reading and
+-- the alert use it. Running that file later still works (same table).
+-- ---------------------------------------------------------------------------
+create table if not exists public.machine_events (
+  id           bigint generated always as identity primary key,
+  device_id    bigint not null references public.devices (id) on delete cascade,
+  at           timestamptz not null,
+  active       boolean not null,
+  power_up     boolean not null default false,
+  power_off    boolean not null default false,
+  boot_id      bigint,
+  ev_n         integer,
+  reading_id   bigint references public.readings (id) on delete set null,
+  received_at  timestamptz not null default now(),
+  unique (device_id, boot_id, ev_n)
+);
+create index if not exists machine_events_device_time_idx on public.machine_events (device_id, at);
+alter table public.machine_events enable row level security;
+revoke all on public.machine_events from anon;
+revoke insert, update, delete, truncate on public.machine_events from authenticated;
+grant select on public.machine_events to authenticated;
+drop policy if exists "members read machine events" on public.machine_events;
+create policy "members read machine events" on public.machine_events
+  for select to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
+
+-- ---------------------------------------------------------------------------
+-- Gateways (the Atoms): last time each one was heard (also in
+-- 20261211000000_offline_backlog.sql; created here if that file has not run yet)
+-- ---------------------------------------------------------------------------
+create table if not exists public.gateways (
+  mac        text primary key,
+  name       text,
+  fw         text,
+  ip         text,
+  backlog    integer not null default 0,   -- readings still waiting in the Atom's flash
+  last_seen  timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+comment on table public.gateways is 'Atoms (ESP-NOW gateways): last heartbeat and readings still waiting to be sent.';
+
+alter table public.gateways enable row level security;
+revoke all on public.gateways from anon;
+revoke insert, update, delete, truncate on public.gateways from authenticated;
+grant select on public.gateways to authenticated;
+drop policy if exists "members read gateways" on public.gateways;
+create policy "members read gateways" on public.gateways
+  for select to authenticated
+  using ((select auth.uid()) is not null and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false);
+
 -- Readers can be left out of the alert (true = watched)
 alter table public.devices add column if not exists silence_alert boolean not null default true;
 comment on column public.devices.silence_alert is 'Send an e-mail when this reader is silent for too long (false = never).';
