@@ -4,6 +4,8 @@
 //  M5Unified: drawing does nothing, the button is the XIAO's BOOT button
 //  (hold 5 s = SETUP) and the orange LED flashes for every reading received.
 //  Do not hold BOOT while powering up: that starts the USB flash mode.
+//  Build with Tools > Partition Scheme > "No OTA (2MB APP/2MB SPIFFS)": the
+//  gateway is too big for the default scheme (so update it over USB only).
 // =============================================================================
 #pragma once
 #include <Arduino.h>
