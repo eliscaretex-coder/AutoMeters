@@ -15,7 +15,7 @@ static const int XIAO_PIN_LED = 15;      // LOW = on
 static const int XIAO_PIN_RF_POWER = 3;  // LOW = antenna switch on
 static const int XIAO_PIN_RF_SELECT = 14; // LOW = built-in antenna
 
-enum { TL_DATUM, TR_DATUM, MC_DATUM, ML_DATUM, MR_DATUM };
+enum { TL_DATUM, TC_DATUM, TR_DATUM, ML_DATUM, MC_DATUM, MR_DATUM, BL_DATUM, BC_DATUM, BR_DATUM };
 enum : uint16_t {
   TFT_BLACK = 0x0000, TFT_WHITE = 0xFFFF, TFT_GREEN = 0x07E0, TFT_RED = 0xF800,
   TFT_ORANGE = 0xFDA0, TFT_YELLOW = 0xFFE0, TFT_GREENYELLOW = 0xB7E0
