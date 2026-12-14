@@ -62,7 +62,7 @@
 #include <esp_wifi.h>
 #include <Update.h>
 
-#define FW_VERSION "3.3.0-c6"
+#define FW_VERSION "3.3.1-c6"
 
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -138,6 +138,7 @@ struct Config {
   uint8_t runPin;
   bool runActiveLow;   // true: running when the pin is pulled to GND (optocoupler / contact closed)
   uint16_t runFilterMs;// the input must hold a new level this long to count
+  bool extAntenna;     // antenna on the U.FL connector instead of the built-in one
 } cfg;
 
 Preferences prefs;
@@ -164,6 +165,7 @@ static void loadConfig() {
   cfg.runPin = prefs.getUChar("rpin", DEFAULT_RUN_PIN);
   cfg.runActiveLow = prefs.getBool("rlow", true);
   cfg.runFilterMs = prefs.getUShort("rflt", 1000);
+  cfg.extAntenna = prefs.getBool("ant", false);
   prefs.end();
   if (cfg.runFilterMs < RUN_FILTER_MIN_MS) cfg.runFilterMs = RUN_FILTER_MIN_MS;
   if (cfg.runFilterMs > RUN_FILTER_MAX_MS) cfg.runFilterMs = RUN_FILTER_MAX_MS;
@@ -194,6 +196,7 @@ static void saveConfig() {
   prefs.putUChar("rpin", cfg.runPin);
   prefs.putBool("rlow", cfg.runActiveLow);
   prefs.putUShort("rflt", cfg.runFilterMs);
+  prefs.putBool("ant", cfg.extAntenna);
   prefs.end();
 }
 
@@ -478,7 +481,7 @@ static void rfSwitchOn() {
   pinMode(PIN_RF_POWER, OUTPUT);
   digitalWrite(PIN_RF_POWER, LOW);
   pinMode(PIN_RF_SELECT, OUTPUT);
-  digitalWrite(PIN_RF_SELECT, LOW);  // built-in antenna
+  digitalWrite(PIN_RF_SELECT, cfg.extAntenna ? HIGH : LOW);  // HIGH = U.FL connector, LOW = built-in
 }
 
 // ---- ESP-NOW to the gateway ----------------------------------------------
@@ -821,6 +824,8 @@ static void handleRoot() {
   h += "<label>Power mode</label><select name='pwr'>" +
        opt("0", "Battery: deep sleep between pulses (10 min awake after reset)", cfg.power == POWER_BATTERY) +
        opt("1", "Always on (USB power, page always available)", cfg.power == POWER_ALWAYS_ON) + "</select>";
+  h += "<label><input type='checkbox' name='ant' value='1'" + String(cfg.extAntenna ? " checked" : "") +
+       "> External antenna (on the U.FL connector; only with an antenna plugged in)</label>";
   h += "<label>Password for this page, user admin (blank = keep)</label><input name='adm' type='password'>";
   h += "</fieldset>";
 
@@ -887,6 +892,7 @@ static void handleSave() {
   n.meshKey = server.arg("mkey"); n.meshKey.trim();
   if (n.meshKey.isEmpty()) n.meshKey = MESH_KEY;
   if (server.arg("adm").length()) n.adminPass = server.arg("adm");
+  n.extAntenna = server.hasArg("ant");
 
   String err;
   for (int i = 0; i < NUM_CH; i++) {
