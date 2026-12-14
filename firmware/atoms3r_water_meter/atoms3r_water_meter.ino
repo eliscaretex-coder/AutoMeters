@@ -46,6 +46,9 @@
 //  The Atom also says "still here" to Supabase every 10 min (heartbeat), for
 //  the e-mail alert when it goes silent.
 //
+//  Without an Atom: the same sketch builds for a XIAO ESP32-C6 (Tools > Board
+//  > XIAO_ESP32C6) as a gateway without a screen, see xiao_gateway_stub.h.
+//
 //  Mounted upside down: tick "Screen upside down" on the settings page.
 //
 //  Firmware update over Wi-Fi: http://<atom-ip>/update for the Atom itself
@@ -53,7 +56,11 @@
 //  SPIFFS)", the first time over USB). For a XIAO: "Open setup" next to it
 //  on this page, then its own page at http://192.168.4.1/update.
 // =============================================================================
+#if CONFIG_IDF_TARGET_ESP32C6
+#include "xiao_gateway_stub.h"  // the same gateway on a XIAO ESP32-C6 (no screen)
+#else
 #include <M5Unified.h>
+#endif
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
@@ -172,6 +179,9 @@ static void loadConfig() {
   cfg.flip = prefs.getBool("flip", false);
   cfg.gateway = prefs.getBool("gw", true);
   cfg.ownMeter = prefs.getBool("own", false);
+#ifdef XIAO_GATEWAY
+  cfg.ownMeter = false;  // the XIAO gateway reads no meter itself
+#endif
   if (!cfg.ownMeter) cfg.gateway = true;  // nothing else to do
   cfg.meshKey = prefs.getString("mkey", "");
   if (cfg.meshKey.isEmpty()) cfg.meshKey = MESH_KEY;
@@ -640,6 +650,9 @@ static void gatewayTask(void *) {
     sendAck(it, cmd);  // answer first: the reader waits only ~120 ms
     if (cmd) Serial.printf("Reader %s: asked to open SETUP\n", macStr(it.mac).c_str());
     gwReceived++;
+#ifdef XIAO_GATEWAY
+    xiaoLedOnMs = millis() | 1;  // LED flash: a reading arrived
+#endif
 
     bool isNew = true;
     portENTER_CRITICAL(&nodesMux);
@@ -1592,6 +1605,9 @@ static void handleSave() {
   M5.Display.setRotation(n.flip ? 2 : 0);  // at once (also kept after a restart)
   n.gateway = server.hasArg("gw");
   n.ownMeter = server.hasArg("own");
+#ifdef XIAO_GATEWAY
+  n.ownMeter = false;
+#endif
   if (!n.ownMeter) n.gateway = true;
   n.meshKey = server.arg("mkey"); n.meshKey.trim();
   if (n.meshKey.isEmpty()) n.meshKey = MESH_KEY;
