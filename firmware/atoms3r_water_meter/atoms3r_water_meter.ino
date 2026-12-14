@@ -71,7 +71,7 @@
 #include <freertos/queue.h>
 #include "supabase_roots.h"
 
-#define FW_VERSION "2.9.0"
+#define FW_VERSION "2.9.1"
 
 // ----------------------------------------------------------------------------
 // Supabase project, publishable key and ingest token
@@ -857,10 +857,11 @@ static void flushBacklog(bool clockWaited) {
     String macs[BATCH_MAX];
     int nMacs = 0;
     Backlog::Pos pos;
+    int damaged = 0;
     int n = backlog.peek(single ? 1 : BATCH_MAX, BATCH_BYTES, [&](const uint8_t *d, size_t len) {
       JsonDocument rec;
-      if (deserializeMsgPack(rec, d, len) || !rec.is<JsonObject>()) {
-        arr.add<JsonObject>();  // damaged: Supabase skips it
+      if (deserializeMsgPack(rec, d, len) || !rec.is<JsonObject>() || (rec["device"] | "")[0] == 0) {
+        damaged++;  // cannot be read back: dropped (an empty reading would become an "unnamed" meter)
         return true;
       }
       JsonObject o = rec.as<JsonObject>();
@@ -873,6 +874,11 @@ static void flushBacklog(bool clockWaited) {
       return true;
     }, pos);
     if (!n) return;
+    if (damaged) Serial.printf("Backlog: %d damaged reading(s) dropped\n", damaged);
+    if (!arr.size()) {  // only damaged ones: nothing to send
+      backlog.commit(pos);
+      continue;
+    }
 
     JsonDocument req;
     if (single) {
@@ -979,7 +985,9 @@ static void uploadNodeReadings() {
     p["uptime_s"] = it.r.uptime_s;
     p["rssi"] = it.rssi;
     p["wakes"] = it.r.wakes;
-    if (it.r.battery_mv > 2000) p["battery_v"] = serialized(String(it.r.battery_mv / 1000.0f, 2));
+    // A plain number: serialized() would put the text "3.72" raw into the MessagePack
+    // record kept in flash, which then cannot be read back (the reading was lost).
+    if (it.r.battery_mv > 2000) p["battery_v"] = (double)(it.r.battery_mv / 10) / 100.0;
     p["power"] = it.r.power ? "always_on" : "battery";
     p["link"] = "espnow";
     p["via"] = WiFi.macAddress();
