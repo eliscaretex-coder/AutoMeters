@@ -2,13 +2,17 @@
 //  Built for a XIAO ESP32-C6 (Tools > Board > XIAO_ESP32C6) instead of the
 //  AtomS3R: the same gateway, without a screen. This file stands in for
 //  M5Unified: drawing does nothing, the button is the XIAO's BOOT button
-//  (hold 5 s = SETUP) and the orange LED flashes for every reading received.
+//  (hold 5 s = SETUP) and the orange LED shows the state:
+//    short flash        = a reading arrived from a meter (all OK)
+//    slow blink (1 s)   = no Wi-Fi (out of range or wrong password)
+//    fast blink         = SETUP mode (its own Wi-Fi is open)
 //  Do not hold BOOT while powering up: that starts the USB flash mode.
 //  Build with Tools > Partition Scheme > "No OTA (2MB APP/2MB SPIFFS)": the
 //  gateway is too big for the default scheme (so update it over USB only).
 // =============================================================================
 #pragma once
 #include <Arduino.h>
+#include <WiFi.h>
 
 #define XIAO_GATEWAY 1
 
@@ -86,7 +90,10 @@ struct XiaoM5 {
   void update() {
     BtnA.update();
     uint32_t on = xiaoLedOnMs;
-    digitalWrite(XIAO_PIN_LED, on && millis() - on < 150 ? LOW : HIGH);
+    bool lit = on && millis() - on < 150;
+    if (WiFi.getMode() & WIFI_AP) lit = (millis() / 150) % 2;               // SETUP
+    else if (WiFi.status() != WL_CONNECTED) lit = (millis() / 1000) % 2;    // no Wi-Fi
+    digitalWrite(XIAO_PIN_LED, lit ? LOW : HIGH);
   }
 };
 static XiaoM5 M5;
