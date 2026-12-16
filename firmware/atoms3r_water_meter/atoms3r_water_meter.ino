@@ -12,9 +12,8 @@
 //  - When on Wi-Fi, the page is also at http://<atom-ip>/
 //    (user "admin" + the password chosen in the settings).
 //
-//  By default the Atom is only the gateway (no meters wired to it): the
-//  screen lists the readers. Optional, normally off: tick "This Atom also
-//  reads a machine" on the settings page to count its own 3 inlets as well.
+//  The Atom is only the gateway (no meters wired to it, it counts no pulses):
+//  the screen lists the readers. (Before 2.9.2 it could also read a machine.)
 //
 //  Screen, per inlet: litres used this week (Monday to Sunday, from
 //  Supabase, the same numbers as the web page), the total litres and the
@@ -46,6 +45,9 @@
 //  The Atom also says "still here" to Supabase every 10 min (heartbeat), for
 //  the e-mail alert when it goes silent.
 //
+//  Without an Atom: the same sketch builds for a XIAO ESP32-C6 (Tools > Board
+//  > XIAO_ESP32C6) as a gateway without a screen, see xiao_gateway_stub.h.
+//
 //  Mounted upside down: tick "Screen upside down" on the settings page.
 //
 //  Firmware update over Wi-Fi: http://<atom-ip>/update for the Atom itself
@@ -53,7 +55,11 @@
 //  SPIFFS)", the first time over USB). For a XIAO: "Open setup" next to it
 //  on this page, then its own page at http://192.168.4.1/update.
 // =============================================================================
+#if CONFIG_IDF_TARGET_ESP32C6
+#include "xiao_gateway_stub.h"  // the same gateway on a XIAO ESP32-C6 (no screen)
+#else
 #include <M5Unified.h>
+#endif
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
@@ -71,7 +77,7 @@
 #include <freertos/queue.h>
 #include "supabase_roots.h"
 
-#define FW_VERSION "2.9.0"
+#define FW_VERSION "2.9.2"
 
 // ----------------------------------------------------------------------------
 // Supabase project, publishable key and ingest token
@@ -171,8 +177,9 @@ static void loadConfig() {
   cfg.screenOffS = prefs.getUShort("scr", 60);
   cfg.flip = prefs.getBool("flip", false);
   cfg.gateway = prefs.getBool("gw", true);
-  cfg.ownMeter = prefs.getBool("own", false);
-  if (!cfg.ownMeter) cfg.gateway = true;  // nothing else to do
+  // Gateways never read a meter themselves (no pulses): only the XIAO readers do
+  cfg.ownMeter = false;
+  cfg.gateway = true;
   cfg.meshKey = prefs.getString("mkey", "");
   if (cfg.meshKey.isEmpty()) cfg.meshKey = MESH_KEY;
   for (int i = 0; i < NUM_CH; i++) {
@@ -640,6 +647,9 @@ static void gatewayTask(void *) {
     sendAck(it, cmd);  // answer first: the reader waits only ~120 ms
     if (cmd) Serial.printf("Reader %s: asked to open SETUP\n", macStr(it.mac).c_str());
     gwReceived++;
+#ifdef XIAO_GATEWAY
+    xiaoLedOnMs = millis() | 1;  // LED flash: a reading arrived
+#endif
 
     bool isNew = true;
     portENTER_CRITICAL(&nodesMux);
@@ -857,10 +867,11 @@ static void flushBacklog(bool clockWaited) {
     String macs[BATCH_MAX];
     int nMacs = 0;
     Backlog::Pos pos;
+    int damaged = 0;
     int n = backlog.peek(single ? 1 : BATCH_MAX, BATCH_BYTES, [&](const uint8_t *d, size_t len) {
       JsonDocument rec;
-      if (deserializeMsgPack(rec, d, len) || !rec.is<JsonObject>()) {
-        arr.add<JsonObject>();  // damaged: Supabase skips it
+      if (deserializeMsgPack(rec, d, len) || !rec.is<JsonObject>() || (rec["device"] | "")[0] == 0) {
+        damaged++;  // cannot be read back: dropped (an empty reading would become an "unnamed" meter)
         return true;
       }
       JsonObject o = rec.as<JsonObject>();
@@ -873,6 +884,11 @@ static void flushBacklog(bool clockWaited) {
       return true;
     }, pos);
     if (!n) return;
+    if (damaged) Serial.printf("Backlog: %d damaged reading(s) dropped\n", damaged);
+    if (!arr.size()) {  // only damaged ones: nothing to send
+      backlog.commit(pos);
+      continue;
+    }
 
     JsonDocument req;
     if (single) {
@@ -979,7 +995,9 @@ static void uploadNodeReadings() {
     p["uptime_s"] = it.r.uptime_s;
     p["rssi"] = it.rssi;
     p["wakes"] = it.r.wakes;
-    if (it.r.battery_mv > 2000) p["battery_v"] = serialized(String(it.r.battery_mv / 1000.0f, 2));
+    // A plain number: serialized() would put the text "3.72" raw into the MessagePack
+    // record kept in flash, which then cannot be read back (the reading was lost).
+    if (it.r.battery_mv > 2000) p["battery_v"] = (double)(it.r.battery_mv / 10) / 100.0;
     p["power"] = it.r.power ? "always_on" : "battery";
     p["link"] = "espnow";
     p["via"] = WiFi.macAddress();
@@ -1505,7 +1523,7 @@ static void handleRoot() {
 
   h += "<form method='post' action='/save'>";
   h += "<h2>Machine and network</h2><fieldset><legend>General</legend>";
-  h += "<label>Machine name (shown on the web page)</label><input name='mach' maxlength='32' value='" + esc(cfg.machine) + "'>";
+  h += "<label>Gateway name (e.g. Atom 2)</label><input name='mach' maxlength='32' value='" + esc(cfg.machine) + "'>";
   h += "<label>Wi-Fi network</label><input name='ssid' list='nets' value='" + esc(cfg.ssid) + "'><datalist id='nets'>";
   int n = WiFi.scanComplete();
   if (n > 0) for (int i = 0; i < n; i++) h += "<option value='" + esc(WiFi.SSID(i)) + "'>";
@@ -1514,12 +1532,10 @@ static void handleRoot() {
   h += "<label>Supabase project URL</label><input name='url' value='" + esc(cfg.url) + "'>";
   h += "<label>Supabase publishable key (sb_publishable_...)</label><input name='key' value='" + esc(cfg.key) + "'>";
   h += "<label>Ingest token (blank = keep)</label><input name='tok' type='password' placeholder='" + String(cfg.token.length() ? "saved" : "not set") + "'>";
-  h += "<div class='row'><div><label>Send every (min)</label><input name='int' type='number' min='1' max='1440' value='" + String(cfg.intervalMin) + "'></div>";
-  h += "<div><label>Debounce filter (ms)</label><input name='deb' type='number' min='2' max='500' value='" + String(cfg.debounceMs) + "'></div></div>";
+#ifndef XIAO_GATEWAY  // no screen on the XIAO
   h += "<label>Screen off after (seconds, 0 = always on)</label><input name='scr' type='number' min='0' max='3600' value='" + String(cfg.screenOffS) + "'>";
   h += "<label><input type='checkbox' name='flip' value='1'" + String(cfg.flip ? " checked" : "") + "> Screen upside down (Atom mounted upside down)</label>";
-  h += "<label><input type='checkbox' name='own' value='1'" + String(cfg.ownMeter ? " checked" : "") + "> This Atom also reads a machine (its own inlets, settings below)</label>";
-  h += "<label><input type='checkbox' name='gw' value='1'" + String(cfg.gateway ? " checked" : "") + "> Gateway: receive the battery readers (XIAO) and send their readings</label>";
+#endif
   h += "<label>Network key (the same on every XIAO reader)</label><input name='mkey' maxlength='32' value='" + esc(cfg.meshKey) + "'>";
   h += "<label>Time zone (POSIX)</label><input name='tz' value='" + esc(cfg.tz) + "'>";
   h += "<div class='muted'>Ireland: GMT0IST,M3.5.0/1,M10.5.0</div>";
@@ -1577,14 +1593,11 @@ static void handleSave() {
   n.url = server.arg("url"); n.url.trim();
   n.key = server.arg("key"); n.key.trim();
   if (server.arg("tok").length()) { n.token = server.arg("tok"); n.token.trim(); }
-  n.intervalMin = constrain(server.arg("int").toInt(), 1, 1440);
-  n.debounceMs = constrain(server.arg("deb").toInt(), 2, 500);
   n.screenOffS = constrain(server.arg("scr").toInt(), 0, 3600);
   n.flip = server.hasArg("flip");
   M5.Display.setRotation(n.flip ? 2 : 0);  // at once (also kept after a restart)
-  n.gateway = server.hasArg("gw");
-  n.ownMeter = server.hasArg("own");
-  if (!n.ownMeter) n.gateway = true;
+  n.gateway = true;    // always a gateway
+  n.ownMeter = false;  // never reads a meter itself
   n.meshKey = server.arg("mkey"); n.meshKey.trim();
   if (n.meshKey.isEmpty()) n.meshKey = MESH_KEY;
   n.tz = server.arg("tz"); n.tz.trim();
