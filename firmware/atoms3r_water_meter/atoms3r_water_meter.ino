@@ -77,7 +77,7 @@
 #include <freertos/queue.h>
 #include "supabase_roots.h"
 
-#define FW_VERSION "2.9.2"
+#define FW_VERSION "2.9.3"
 
 // ----------------------------------------------------------------------------
 // Supabase project, publishable key and ingest token
@@ -119,6 +119,7 @@ static const uint32_t SAVE_EVERY_MS = 30UL * 1000;      // save counts to flash
 static const uint32_t FIRST_SEND_DELAY_MS = 20UL * 1000; // first send after connecting
 static const uint32_t CONFIG_LONGPRESS_MS = 5000;
 static const uint32_t CONFIG_AP_TIMEOUT_MS = 15UL * 60 * 1000;
+static const uint32_t WATCHDOG_RESTART_MS = 30UL * 60 * 1000;  // no Wi-Fi / no Internet this long: restart
 static const char *AP_PASSWORD = "watermeter";           // password of the SETUP Wi-Fi
 
 enum InputMode : uint8_t {
@@ -350,8 +351,10 @@ static char cloudMsg[24] = "";                       // why, for CLOUD_ERROR
 static portMUX_TYPE cloudMux = portMUX_INITIALIZER_UNLOCKED;
 
 // code: HTTP status (<= 0 = Supabase could not be reached). msg: short reason when refused.
+static volatile uint32_t cloudOkMs = 0;  // last time Supabase answered (for the watchdog)
 static void noteCloud(int code, const char *msg = nullptr) {
   portENTER_CRITICAL(&cloudMux);
+  if (code > 0) cloudOkMs = millis() | 1;  // Supabase answered (even an error): the Internet works
   if (code <= 0) cloudState = CLOUD_DOWN;
   else if (code >= 200 && code < 300) cloudState = CLOUD_OK;
   else {
@@ -2211,6 +2214,43 @@ void loop() {
     startGateway();
   }
   wasConnected = conn;
+
+  // Watchdog: router or Internet switched off and back on (maintenance at night).
+  // The Wi-Fi library does not always reconnect by itself, so: a new attempt
+  // every minute without Wi-Fi, and a restart after 30 min without Wi-Fi or
+  // 30 min with Wi-Fi but no answer from Supabase. Nothing is lost: the
+  // readings waiting are in the flash.
+  static uint32_t wifiLostMs = 0, wifiRetryMs = 0, wifiUpMs = 0;
+  if (!configMode && !cfg.ssid.isEmpty()) {
+    uint32_t now = millis();
+    if (conn) {
+      wifiLostMs = 0;
+      if (!wifiUpMs) wifiUpMs = now | 1;
+      uint32_t ok = cloudOkMs;
+      uint32_t since = ok && ok > wifiUpMs ? ok : wifiUpMs;  // last answer, or when Wi-Fi came up
+      if (now - since > WATCHDOG_RESTART_MS) {
+        Serial.println("Watchdog: Wi-Fi up but no answer from Supabase for 30 min: restarting");
+        saveCounts(true);
+        delay(200);
+        ESP.restart();
+      }
+    } else {
+      wifiUpMs = 0;
+      if (!wifiLostMs) { wifiLostMs = now | 1; wifiRetryMs = now; }
+      if (now - wifiRetryMs >= 60000UL) {
+        wifiRetryMs = now;
+        Serial.println("Watchdog: no Wi-Fi, trying again");
+        WiFi.disconnect();
+        WiFi.begin(cfg.ssid.c_str(), cfg.pass.c_str());
+      }
+      if (now - wifiLostMs > WATCHDOG_RESTART_MS) {
+        Serial.println("Watchdog: no Wi-Fi for 30 min: restarting");
+        saveCounts(true);
+        delay(200);
+        ESP.restart();
+      }
+    }
+  }
   // No Wi-Fi for a minute after power-up (router down): listen to the readers
   // anyway, their readings are kept until the Internet is back
   if (!conn && !configMode && !gatewayRunning && cfg.gateway && millis() > 60000) {
