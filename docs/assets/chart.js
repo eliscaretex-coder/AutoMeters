@@ -23,16 +23,23 @@ function topRounded(x, y, w, h, r) {
   return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
 }
 
-export function renderStackedBars(container, { rows, series, formatValue, formatDay, onPick, ariaLabel }) {
+// The y axis labels (0 to max in 4 steps) and the left margin they need.
+function yLabels(max, formatTick) {
+  const labels = [0, 1, 2, 3, 4].map((i) => formatTick((max / 4) * i));
+  return { labels, left: Math.max(52, Math.max(...labels.map((s) => s.length)) * 6.5 + 10) };
+}
+
+// formatTick: axis labels, formatValue: tooltip values.
+export function renderStackedBars(container, { rows, series, formatValue, formatTick = formatValue, formatDay, onPick, ariaLabel }) {
   container.replaceChildren();
   const width = Math.max(container.clientWidth, 280);
   const height = 260;
-  const m = { top: 12, right: 8, bottom: 28, left: 52 };
-  const iw = width - m.left - m.right;
-  const ih = height - m.top - m.bottom;
-
   const totals = rows.map((r) => series.reduce((s, x) => s + (r[x.key] || 0), 0));
   const max = niceMax(Math.max(0, ...totals));
+  const { labels, left: marginLeft } = yLabels(max, formatTick);
+  const m = { top: 12, right: 8, bottom: 28, left: marginLeft };
+  const iw = width - m.left - m.right;
+  const ih = height - m.top - m.bottom;
   const y = (v) => m.top + ih - (v / max) * ih;
 
   const svg = el('svg', { viewBox: `0 0 ${width} ${height}`, width, height, role: 'img' });
@@ -44,7 +51,7 @@ export function renderStackedBars(container, { rows, series, formatValue, format
     const gy = y(v);
     svg.append(el('line', { x1: m.left, x2: width - m.right, y1: gy, y2: gy, class: i ? 'grid' : 'axis' }));
     const t = el('text', { x: m.left - 6, y: gy + 4, 'text-anchor': 'end', class: 'tick' });
-    t.textContent = formatValue(v);
+    t.textContent = labels[i];
     svg.append(t);
   }
 
@@ -114,14 +121,15 @@ export function renderStackedBars(container, { rows, series, formatValue, format
 // Line chart over one day: x = minutes since midnight (0..1440), y = litres.
 // series: [{ label, cssVar, points: [{ t, v }] }] with t ascending.
 // The tooltip follows the pointer and shows each line's value at that time.
-export function renderDayLines(container, { series, formatValue, formatTime, ariaLabel, endT = 1440 }) {
+export function renderDayLines(container, { series, formatValue, formatTick = formatValue, formatTime, ariaLabel, endT = 1440 }) {
   container.replaceChildren();
   const width = Math.max(container.clientWidth, 280);
   const height = 260;
-  const m = { top: 12, right: 12, bottom: 28, left: 52 };
+  const max = niceMax(Math.max(0, ...series.flatMap((s) => s.points.map((p) => p.v))));
+  const { labels, left: marginLeft } = yLabels(max, formatTick);
+  const m = { top: 12, right: 12, bottom: 28, left: marginLeft };
   const iw = width - m.left - m.right;
   const ih = height - m.top - m.bottom;
-  const max = niceMax(Math.max(0, ...series.flatMap((s) => s.points.map((p) => p.v))));
   const x = (t) => m.left + (t / 1440) * iw;
   const y = (v) => m.top + ih - (v / max) * ih;
 
@@ -131,7 +139,7 @@ export function renderDayLines(container, { series, formatValue, formatTime, ari
     const v = (max / 4) * i;
     svg.append(el('line', { x1: m.left, x2: width - m.right, y1: y(v), y2: y(v), class: i ? 'grid' : 'axis' }));
     const t = el('text', { x: m.left - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'tick' });
-    t.textContent = formatValue(v);
+    t.textContent = labels[i];
     svg.append(t);
   }
   const every = iw < 420 ? 360 : 180;

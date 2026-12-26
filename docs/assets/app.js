@@ -27,7 +27,9 @@ const PERIODS = {
 };
 const WEEKS_SHOWN = 12;  // rows in the weekly table (also the oldest day loaded)
 
-const state = { period: 'week', selection: ALL_WASHERS, devices: [], chartArgs: null, day: null, dayArgs: null, channels: [], runNow: new Map() };
+const UNIT_KEY = 'autometers.chartUnit';  // the unit is remembered on this device
+
+const state = { unit: localStorage.getItem(UNIT_KEY) === 'm3' ? 'm3' : 'L', dailyArgs: null, dayData: null, period: 'week', selection: ALL_WASHERS, devices: [], chartArgs: null, day: null, dayArgs: null, channels: [], runNow: new Map() };
 const $ = (id) => document.getElementById(id);
 
 // ---------------------------------------------------------------------------
@@ -40,7 +42,13 @@ const fmtL = (v) => {
   const n = Number(v);
   return `${nf0.format(n)} L`;  // always litres, so every meter and inlet uses the same unit
 };
-const fmtAxis = (v) => (v >= 10000 ? `${nf1.format(v / 1000)} m³` : `${(v < 10 ? nf1 : nf0).format(v)} L`);  // 2.5 L, not "3 L"
+// The two charts (with their tables and totals) are in L or m³, as picked with the unit buttons.
+const nfM3 = new Intl.NumberFormat('en-IE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+const nfM3Tick = new Intl.NumberFormat('en-IE', { maximumFractionDigits: 5 });
+const fmtUsed = (v) => (state.unit === 'm3' ? `${nfM3.format(v / 1000)} m³` : fmtL(v));
+const fmtTick = (v) => (state.unit === 'm3'
+  ? `${nfM3Tick.format(v / 1000)} m³`
+  : `${(v < 10 ? nf1 : nf0).format(v)} L`);  // 2.5 L, not "3 L"
 const dtFmt = new Intl.DateTimeFormat('en-IE', { timeZone: TIME_ZONE, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 const nfInt = new Intl.NumberFormat('en-IE', { maximumFractionDigits: 0, useGrouping: false });
 const fmtCount = (v) => (v == null || Number.isNaN(Number(v)) ? '–' : nfInt.format(Number(v)));
@@ -215,11 +223,12 @@ function renderWeekly(rows, channels) {
 }
 
 function renderDaily(series, channels, range) {
+  state.dailyArgs = [series, channels, range];
   const seriesDef = channels.map((c) => ({ key: c, label: c, cssVar: channelVar(c) }));
   const oneWeek = series.length <= 7;
   const tick = (key, short) => (short ? (oneWeek ? fmtWeekday(key) : fmtDay(key, true)) : fmtDay(key));
   state.chartArgs = {
-    rows: series, series: seriesDef, formatValue: fmtAxis, formatDay: tick,
+    rows: series, series: seriesDef, formatValue: fmtUsed, formatTick: fmtTick, formatDay: tick,
     onPick: (r) => { pickDay(r.day); $('dayview-title').scrollIntoView({ behavior: 'smooth', block: 'start' }); },
   };
   $('daily-title').textContent = `Daily usage · ${selectionLabel()}`;
@@ -228,12 +237,12 @@ function renderDaily(series, channels, range) {
 
   const sums = Object.fromEntries(channels.map((c) => [c, series.reduce((s, r) => s + r[c], 0)]));
   const all = Object.values(sums).reduce((a, b) => a + b, 0);
-  $('period-total').textContent = `${PERIODS[state.period].label} (${fmtRange(range.from, range.to)}): ${fmtL(all)}` +
-    (channels.length > 1 ? ` (${channels.map((c) => `${c.toLowerCase()} ${fmtL(sums[c])}`).join(', ')}).` : '.');
+  $('period-total').textContent = `${PERIODS[state.period].label} (${fmtRange(range.from, range.to)}): ${fmtUsed(all)}` +
+    (channels.length > 1 ? ` (${channels.map((c) => `${c.toLowerCase()} ${fmtUsed(sums[c])}`).join(', ')}).` : '.');
 
   $('daily-table').innerHTML = `<table>
     <thead><tr><th>Day</th>${channels.map((c) => `<th class="num">${esc(c)}</th>`).join('')}${channels.length > 1 ? '<th class="num">Total</th>' : ''}</tr></thead>
-    <tbody>${[...series].reverse().map((r) => `<tr><td>${fmtDay(r.day)}</td>${channels.map((c) => `<td class="num">${fmtL(r[c])}</td>`).join('')}${channels.length > 1 ? `<td class="num">${fmtL(channels.reduce((s, c) => s + r[c], 0))}</td>` : ''}</tr>`).join('')}</tbody>
+    <tbody>${[...series].reverse().map((r) => `<tr><td>${fmtDay(r.day)}</td>${channels.map((c) => `<td class="num">${fmtUsed(r[c])}</td>`).join('')}${channels.length > 1 ? `<td class="num">${fmtUsed(channels.reduce((s, c) => s + r[c], 0))}</td>` : ''}</tr>`).join('')}</tbody>
   </table>`;
 }
 
@@ -276,6 +285,7 @@ const timeLabel = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${Strin
 async function loadDay() {
   const day = state.day || todayKey();
   state.day = day;
+  state.dayData = null;  // until this day is loaded, the unit buttons must not redraw the old one
   $('day').value = day;
   $('day').max = todayKey();
   $('day-next').disabled = day >= todayKey();
@@ -324,26 +334,32 @@ async function loadDay() {
       points.push({ t: endT, v: acc });
       return { label: c, cssVar: channelVar(c), points };
     });
-    state.dayArgs = { series: lineSeries, formatValue: fmtAxis, formatTime: timeLabel, endT, ariaLabel: 'Litres used since midnight, one line per inlet' };
-    $('day-legend').innerHTML = channels.length > 1 ? channels.map((c) => `<span>${swatch(c)}${esc(c)}</span>`).join('') : '';
-    renderDayLines($('day-chart'), state.dayArgs);
+    state.dayData = { day, channels, hours, lineSeries, endT };
+    renderDay();
     loadRun(day, ids);
-
-    const sums = Object.fromEntries(channels.map((c) => [c, hours.reduce((a, r) => a + r[c], 0)]));
-    $('day-total').textContent = `${fmtDay(day)}: ${fmtL(sumOf(sums))}` +
-      (channels.length > 1 ? ` (${channels.map((c) => `${c.toLowerCase()} ${fmtL(sums[c])}`).join(', ')})` : '') +
-      '. The lines show the litres used since midnight; each step is a reading sent by the meter.';
-
-    const multi = channels.length > 1;
-    const used = hours.filter((r) => channels.some((c) => r[c] > 0));
-    $('day-table').innerHTML = used.length ? `<table>
-      <thead><tr><th>Hour</th>${channels.map((c) => `<th class="num">${esc(c)}</th>`).join('')}${multi ? '<th class="num">Total</th>' : ''}</tr></thead>
-      <tbody>${used.map((r) => `<tr><td>${hourLabel(r.day)}–${hourLabel((r.day + 1) % 24)}</td>${channels.map((c) => `<td class="num">${fmtL(r[c])}</td>`).join('')}${multi ? `<td class="num">${fmtL(channels.reduce((a, c) => a + r[c], 0))}</td>` : ''}</tr>`).join('')}</tbody>
-    </table>` : '<p class="empty">No water used on this day.</p>';
   } catch (err) {
     console.error(err);
     $('day-chart').innerHTML = `<p class="empty">Could not load this day (${esc(err.message)}).</p>`;
   }
+}
+
+function renderDay() {
+  const { day, channels, hours, lineSeries, endT } = state.dayData;
+  state.dayArgs = { series: lineSeries, formatValue: fmtUsed, formatTick: fmtTick, formatTime: timeLabel, endT, ariaLabel: 'Water used since midnight, one line per inlet' };
+  $('day-legend').innerHTML = channels.length > 1 ? channels.map((c) => `<span>${swatch(c)}${esc(c)}</span>`).join('') : '';
+  renderDayLines($('day-chart'), state.dayArgs);
+
+  const sums = Object.fromEntries(channels.map((c) => [c, hours.reduce((a, r) => a + r[c], 0)]));
+  $('day-total').textContent = `${fmtDay(day)}: ${fmtUsed(sumOf(sums))}` +
+    (channels.length > 1 ? ` (${channels.map((c) => `${c.toLowerCase()} ${fmtUsed(sums[c])}`).join(', ')})` : '') +
+    '. The lines show the water used since midnight; each step is a reading sent by the meter.';
+
+  const multi = channels.length > 1;
+  const used = hours.filter((r) => channels.some((c) => r[c] > 0));
+  $('day-table').innerHTML = used.length ? `<table>
+    <thead><tr><th>Hour</th>${channels.map((c) => `<th class="num">${esc(c)}</th>`).join('')}${multi ? '<th class="num">Total</th>' : ''}</tr></thead>
+    <tbody>${used.map((r) => `<tr><td>${hourLabel(r.day)}–${hourLabel((r.day + 1) % 24)}</td>${channels.map((c) => `<td class="num">${fmtUsed(r[c])}</td>`).join('')}${multi ? `<td class="num">${fmtUsed(channels.reduce((a, c) => a + r[c], 0))}</td>` : ''}</tr>`).join('')}</tbody>
+  </table>` : '<p class="empty">No water used on this day.</p>';
 }
 
 // ---------------------------------------------------------------------------
@@ -501,15 +517,25 @@ async function exportCsv() {
 $('machine').addEventListener('change', (e) => { state.selection = e.target.value; load({ week: false }); });
 $('refresh').addEventListener('click', () => load({ force: true }));
 $('export').addEventListener('click', exportCsv);
-document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
-  document.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+document.querySelectorAll('[data-period]').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('[data-period]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   state.period = b.dataset.period;
   load({ week: false });
+}));
+const showUnit = () => document.querySelectorAll('[data-unit]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.unit === state.unit)));
+showUnit();
+document.querySelectorAll('[data-unit]').forEach((b) => b.addEventListener('click', () => {
+  state.unit = b.dataset.unit;
+  localStorage.setItem(UNIT_KEY, state.unit);
+  showUnit();
+  if (state.dailyArgs) renderDaily(...state.dailyArgs);
+  if (state.dayData) renderDay();
 }));
 $('toggle-table').addEventListener('click', (e) => {
   const showTable = $('daily-table').hidden;
   $('daily-table').hidden = !showTable;
   $('chart').hidden = showTable;
+  if (!showTable && state.chartArgs) renderStackedBars($('chart'), state.chartArgs);  // it has no width while hidden
   e.target.textContent = showTable ? 'Show as chart' : 'Show as table';
 });
 $('day').addEventListener('change', (e) => pickDay(e.target.value));
@@ -519,6 +545,7 @@ $('toggle-day-table').addEventListener('click', (e) => {
   const showTable = $('day-table').hidden;
   $('day-table').hidden = !showTable;
   $('day-chart').hidden = showTable;
+  if (!showTable && state.dayArgs) renderDayLines($('day-chart'), state.dayArgs);
   e.target.textContent = showTable ? 'Show as chart' : 'Show as table';
 });
 let resizeTimer;
