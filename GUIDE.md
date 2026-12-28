@@ -126,6 +126,8 @@ update devices set kind = 'boiler', sort_order = 50 where name = 'Boiler';
 
 The page asks for an e-mail and password first. Accounts are made in Supabase: **Authentication > Users > Add user** (see README, "Setting up"). "Forgot password?" on the login form e-mails a link to choose a new one.
 
+**Week close > Spreadsheet** gives the weekly spreadsheet's column: the counter of every meter on Monday at 07:00 (the time can be changed), in the same row order. **Copy column** copies it; paste it on the Mains row. Meters without a reader have a box to type the counter, saved in Supabase after `supabase/migrations/20261228000000_sheet_values.sql` is run. Under the table, Mains is compared with Boiler + Canteen week by week. The row order and the litres per count are the `ROWS` list in `docs/assets/sheet.js`.
+
 The page in `docs/` shows every meter grouped by type (washing machines, boiler, canteen) with its totals and today's usage, a daily chart for 7/30/90 days (all washing machines together, or any single meter: click its card) and the latest readings. **Download CSV** gives the readings of the chosen period, one row per meter input, ready for a pivot table in Excel. It refreshes every 5 minutes.
 
 **Usage by time** (button at the top) shows what every meter used on a chosen day between two times, and how long each machine was running. A value marked ≈ is an estimate: part of a reading falls outside the chosen times.

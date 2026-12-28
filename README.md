@@ -24,7 +24,8 @@ Atom (firmware/) --HTTPS--> Supabase: rpc/submit_reading --> devices, readings, 
 ## Security
 
 - The Atoms and the web page only use the Supabase **publishable** key. It is public by design.
-- Nobody can write to the tables directly. The Atoms call `submit_reading()`, which checks a
+- Nobody can write the readings directly. The only table the page writes to is `sheet_values`
+  (counters typed by hand for the weekly spreadsheet), and only when logged in. The Atoms call `submit_reading()`, which checks a
   secret **ingest token** (stored hashed in a schema the API does not expose).
 - Readings are readable only by people who are **logged in** (Supabase Auth, e-mail and
   password), after `20261205000000_login_only.sql`. Accounts are created by an admin in the
@@ -58,6 +59,8 @@ Atom (firmware/) --HTTPS--> Supabase: rpc/submit_reading --> devices, readings, 
 - New meters: nothing to change in the database. A device appears on the page after its first
   send; its inputs are whatever `channels` it sends (`[{name: "Water", litres, pulses}]` for a
   single meter). Send `"kind": "boiler"` / `"canteen"` or set `devices.kind` by hand.
+- Weekly spreadsheet: `docs/assets/sheet.js` (Week close > Spreadsheet). The rows, their order and the
+  litres per count are the `ROWS` list.
 - New data from the devices: add it to the JSON the firmware sends. `submit_reading` already
   stores the whole message in `readings.payload`, so it is kept even before it gets its own column.
 - New database changes: add a new file in `supabase/migrations/` (never edit one that was already run).

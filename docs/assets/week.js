@@ -10,6 +10,7 @@
 // out, as in the rest of the page), so end − start can differ after an adjustment.
 import { TIME_ZONE } from './config.js';
 import * as api from './api.js';
+import { loadSheet, clearSheet, initSheet } from './sheet.js';
 
 const WEEKS_OFFERED = 12;
 const $ = (id) => document.getElementById(id);
@@ -220,6 +221,14 @@ function render(w) {
   }).join('');
 }
 
+// Two views of the same week: the spreadsheet column (default) or the usage table.
+const view = () => ($('wk-usage').hidden ? 'sheet' : 'usage');
+function setView(v) {
+  $('wk-sheet').hidden = v !== 'sheet';
+  $('wk-usage').hidden = v !== 'usage';
+  document.querySelectorAll('[data-wk-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.wkView === v)));
+}
+
 const isOpen = () => $('week-close') && !$('week-close').hidden;
 
 // Opens / closes the section (hidden until the "Week close" button is clicked).
@@ -234,6 +243,7 @@ export async function loadWeek({ force = false } = {}) {
   if (!isOpen()) { if (force) cache.clear(); return; }  // loaded only while open
   fillWeeks();
   const monday = $('wk-week').value;
+  if (view() === 'sheet') { if (force) cache.clear(); loadSheet(monday, { force }); return; }
   const job = ++loading;
   $('wk-range').textContent = `${fmtNoYear(monday)} 00:00 to ${fmtNoYear(addDays(monday, 6))} 24:00`;
   try {
@@ -258,12 +268,14 @@ export function showWeek(monday) {
   fillWeeks();
   if (![...$('wk-week').options].some((o) => o.value === monday)) return;
   $('wk-week').value = monday;
+  setView('usage');
   toggle(true);
   $('week-close').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 export function clearWeek() {
   cache.clear();
+  clearSheet();
   if ($('week-close')) toggle(false);
   current = null;
   if ($('wk-table')) { $('wk-table').innerHTML = ''; $('wk-totals').innerHTML = ''; }
@@ -344,6 +356,8 @@ if ($('wk-week')) {
   $('wk-week').addEventListener('change', () => loadWeek());
   $('wk-open').addEventListener('click', () => toggle($('week-close').hidden));
   $('wk-close').addEventListener('click', () => { toggle(false); $('wk-open').focus(); });
+  document.querySelectorAll('[data-wk-view]').forEach((b) => b.addEventListener('click', () => { setView(b.dataset.wkView); loadWeek(); }));
+  initSheet(() => loadWeek());
   $('wk-copy').addEventListener('click', copyTable);
   $('wk-csv').addEventListener('click', downloadCsv);
   $('wk-table').addEventListener('click', onTableClick);

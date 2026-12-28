@@ -217,6 +217,15 @@ table.wk td.copyable:hover { background: color-mix(in srgb, var(--accent) 9%, tr
 table.wk th.copyable:hover { color: var(--accent); }
 table.wk tr.group-start td, #ut-table tr.group-start td { border-top: 2px solid var(--axis); }
 table.wk .inlet { color: var(--ink); }
+/* Week close > Spreadsheet */
+.wk-bar input[type="time"] { font: inherit; font-size: 15px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; min-height: 36px; }
+.sh-in { width: 11ch; font-size: 13px; text-align: right; color: var(--ink); background: var(--bg); border: 1px solid var(--axis); border-radius: 6px; padding: 3px 6px; }
+.sh-in.bad { border-color: var(--hot); }
+.sh-note { font-size: 12px; color: var(--muted); }
+.sh-warn { color: var(--warn); }
+.sh-total td { font-weight: 600; }
+#sh-table { max-width: 820px; }
+#sh-compare { max-width: 820px; }
 @keyframes copied { from { background: color-mix(in srgb, var(--ok) 35%, transparent); } to { background: transparent; } }
 table.wk .flash { animation: copied 0.9s ease-out; }
 .wk-totals { display: flex; flex-wrap: wrap; gap: 4px 24px; margin-top: 10px; color: var(--ink-2); }

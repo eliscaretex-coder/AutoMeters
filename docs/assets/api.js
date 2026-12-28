@@ -117,3 +117,35 @@ export const lastReadingBefore = async ({ deviceId, channel, before }) =>
     order: 'created_at.desc,reading_id.desc',
     limit: 1,
   }))[0];
+
+// The last reading of one meter input before an ISO time, with the reading it
+// belongs to (last_at: the last send that repeated the same totals).
+export const readingAt = async ({ deviceId, channel, before }) =>
+  (await get('reading_channels', {
+    select: 'created_at,litres,pulses,reading:readings(*)',
+    device_id: `eq.${deviceId}`,
+    channel: `eq.${channel}`,
+    created_at: `lt.${before}`,
+    order: 'created_at.desc,reading_id.desc',
+    limit: 1,
+  }))[0];
+
+// Counters typed on the page (the only table the page writes to).
+export const sheetValues = ({ from, to }) =>
+  getAll('sheet_values', { select: 'monday,row_key,value', monday: `gte.${from}`, and: `(monday.lte.${to})`, order: 'monday.asc,row_key.asc' });
+
+async function write(method, query, body, prefer) {
+  const res = await fetch(`${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/sheet_values?${new URLSearchParams(query)}`, {
+    method,
+    headers: { ...await headers(), 'Content-Type': 'application/json', Prefer: prefer },
+    body: body && JSON.stringify(body),
+  });
+  if (res.ok) return;
+  if (res.status === 401) auth.expire();
+  const detail = await res.json().catch(() => null);
+  throw Object.assign(new Error(`Supabase ${res.status}${detail?.message ? `: ${detail.message}` : ''}`), { status: res.status });
+}
+export const saveSheetValue = ({ monday, key, value }) =>
+  write('POST', { on_conflict: 'monday,row_key' }, { monday, row_key: key, value, updated_at: new Date().toISOString() }, 'resolution=merge-duplicates,return=minimal');
+export const deleteSheetValue = ({ monday, key }) =>
+  write('DELETE', { monday: `eq.${monday}`, row_key: `eq.${key}` }, undefined, 'return=minimal');
