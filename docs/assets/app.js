@@ -1,5 +1,6 @@
-import { TIME_ZONE, OFFLINE_AFTER_MIN } from './config.js';
+import { TIME_ZONE, OFFLINE_AFTER_MIN, MOTOR_SIGNAL_WASHERS, MOTOR_MIN_RUN_MIN } from './config.js';
 import * as api from './api.js';
+import { isMotorSignal, machinePeriods, runNow as loadRunNow } from './running.js';
 import * as auth from './auth.js';
 import { renderStackedBars, renderDayLines } from './chart.js';
 import { loadWeek, showWeek, clearWeek } from './week.js';
@@ -387,7 +388,7 @@ async function loadRun(day, ids) {
   const end = dayStartMs(addDays(day, 1));
   let periods;
   try {
-    periods = await api.machinePeriods({ ids, since: new Date(start).toISOString(), until: new Date(end).toISOString() });
+    periods = await machinePeriods({ devices: selectedDevices().filter((d) => ids.includes(d.id)), since: new Date(start).toISOString(), until: new Date(end).toISOString() });
   } catch (err) {
     console.warn('Machine running periods not available', err);  // SQL not run yet: hide the block
     box.hidden = true;
@@ -429,7 +430,8 @@ async function loadRun(day, ids) {
     </div>`;
   }).join('');
   $('run-rows').innerHTML = `<div class="run-legend"><span><i class="on"></i>Running</span><span><i class="off"></i>Stopped</span><span><i class="pwr"></i>Switched off</span><span><i class="unk"></i>No data</span></div>${rows}`;
-  $('run-note').textContent = 'From the "machine running" input of each reader. "Switched off" means the machine had no power (the reader went silent).';
+  $('run-note').textContent = 'From the "machine running" input of each reader. "Switched off" means the machine had no power (the reader went silent).'
+    + (devs.some(isMotorSignal) ? ` On washers ${MOTOR_SIGNAL_WASHERS.join(', ')} the signal is the motor: under ${MOTOR_MIN_RUN_MIN} minutes is loading or unloading and counts as stopped.` : '');
 }
 
 function pickDay(key) {
@@ -459,9 +461,9 @@ async function load({ force = false, week = true } = {}) {
       api.dailyUsage({ fromDay: mon, ids: allIds }),
       ids.length ? api.dailyUsage({ fromDay: addDays(mon, -7 * (WEEKS_SHOWN - 1)), ids }) : [],
       ids.length ? api.channelUsage({ ids, limit: 300 }) : [],
-      api.currentRun().catch(() => []),  // [] until the machine-running SQL is run
+      loadRunNow(state.devices).catch(() => new Map()),  // empty until the machine-running SQL is run
     ]);
-    state.runNow = new Map(runNow.map((r) => [r.device_id, r]));
+    state.runNow = runNow;
     const channels = sortChannels(new Set(totals.filter((t) => ids.includes(t.device_id)).map((t) => t.channel)));
     const range = periodRange(state.period);
     renderDevices(totals, weekRows);

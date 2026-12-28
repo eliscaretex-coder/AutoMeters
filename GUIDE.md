@@ -43,7 +43,7 @@ Power the Atom from a 5 V USB-C charger or from the 5V and GND pins. Mount it in
 
 ### Machine running signal (XIAO readers)
 
-A dry relay contact that closes while the machine runs goes straight between **D10** and **GND**
+A dry relay contact that closes while the machine runs goes straight between **D3** and **GND**
 of the XIAO (internal pull-up, no external voltage: the pins take 3.3 V at most). The XIAO sends
 each start and stop at once; the web page shows the periods in **During the day**. XIAOs fed
 from the machine's 5 V (Power mode "Always on") say "still here" to the Atom every minute, so a
@@ -51,11 +51,6 @@ machine switched off at the wall shows as **Switched off**, and after an Atom re
 its screen within a minute (the Atom also remembers its readers, so they show as "wait" meanwhile;
 "Battery" readers come back at their next send). Run
 `supabase/migrations/20261127000000_machine_running.sql` once in the SQL Editor for this.
-
-On washers 1, 4 and 7 the signal is the motor, which also turns briefly while the machine is loaded
-and unloaded. On those readers set **Ignore activations shorter than (s)** to **120** (XIAO firmware
-3.4.0 or newer): shorter activations are dropped, and a real cycle shows 2 minutes after it began,
-with its true start time. 0 counts every activation.
 
 ## 2. Supabase (once only, shared by all machines)
 
@@ -136,6 +131,8 @@ The page asks for an e-mail and password first. Accounts are made in Supabase: *
 The page in `docs/` shows every meter grouped by type (washing machines, boiler, canteen) with its totals and today's usage, a daily chart for 7/30/90 days (all washing machines together, or any single meter: click its card) and the latest readings. **Download CSV** gives the readings of the chosen period, one row per meter input, ready for a pivot table in Excel. It refreshes every 5 minutes.
 
 **Usage by time** (button at the top) shows what every meter used on a chosen day between two times, and how long each machine was running. A value marked ≈ is an estimate: part of a reading falls outside the chosen times.
+
+**Machine running** on washers 1, 4 and 7 comes from the motor, which also turns briefly while the machine is loaded and unloaded. The page shows signals under 2 minutes on those washers as stopped, and a new cycle as running once it has lasted 2 minutes. The database keeps every signal. The washers and the time are `MOTOR_SIGNAL_WASHERS` and `MOTOR_MIN_RUN_MIN` in `docs/assets/config.js`.
 
 ---
 

@@ -37,19 +37,16 @@ A ligação de cada medidor é a mesma do Atom: **pino → diodo 1N4148 → term
 
 | | XIAO ESP32-C6 |
 |---|---|
-| Contato do relé, um lado | **D10** |
+| Contato do relé, um lado | **D3** |
 | Contato do relé, outro lado | **GND** |
 
 - **Não use os 5 V nem o resistor de 10k.** Os pinos da XIAO aguentam no máximo 3,3 V. O
-  contato seco vai direto entre D10 e GND; o pull-up interno da XIAO faz o resto.
+  contato seco vai direto entre D3 e GND; o pull-up interno da XIAO faz o resto.
   Contato fechado = máquina funcionando (opção padrão "Closed to GND").
 - Se o fio já vem com os 5 V pelo resistor de 10k e não dá para mudar: ponha um resistor de
-  **22k entre D10 e GND** (vira ~3,3 V) e escolha "At 3.3 V" na página da XIAO.
+  **22k entre D3 e GND** (vira ~3,3 V) e escolha "At 3.3 V" na página da XIAO.
 - No SETUP, em **Machine running signal**, marque **Input in use**. O **Filter** (padrão
   1000 ms) é o tempo que o sinal precisa ficar firme para contar.
-- **Washers 1, 4 e 7 (o sinal é o do motor):** em **Ignore activations shorter than (s)** ponha
-  **120**. Os giros curtos de carregar e descarregar não contam. Um ciclo de verdade aparece
-  2 min depois de começar, já com a hora certa do início. Nas outras máquinas deixe 0.
 
 ### Alimentação pelos 5 V da máquina
 
@@ -109,7 +106,7 @@ A ligação de cada medidor é a mesma do Atom: **pino → diodo 1N4148 → term
    Faça 5 pulsos em D0. Ela manda sozinha a cada 15 min. Para testar mais rápido, ponha
    **Send every** em 1 ou 2 no SETUP. O total no Atom e no Supabase deve subir 5.
 
-5. **Teste do sinal de máquina ativa:** encoste **D10** no GND e segure mais de 1 s. O Serial
+5. **Teste do sinal de máquina ativa:** encoste **D3** no GND e segure mais de 1 s. O Serial
    Monitor mostra `Machine STARTED` e logo depois `Reading N (1 machine on/off change(s)) -> gateway OK`.
    Solte: `Machine STOPPED`. No Atom, a coluna **Machine** mostra `running` / `stopped` e a
    tela mostra um ponto verde na máquina que está funcionando. Na página web, em
