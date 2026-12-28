@@ -45,7 +45,8 @@ const fmtL = (v) => {
 // The two charts (with their tables and totals) are in L or m³, as picked with the unit buttons.
 const nfM3 = new Intl.NumberFormat('en-IE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const nfM3Tick = new Intl.NumberFormat('en-IE', { maximumFractionDigits: 5 });
-const fmtUsed = (v) => (state.unit === 'm3' ? `${nfM3.format(v / 1000)} m³` : fmtL(v));
+const fmtM3 = (v) => `${nfM3.format(v / 1000)} m³`;
+const fmtUsed = (v) => (state.unit === 'm3' ? fmtM3(v) : fmtL(v));
 const fmtTick = (v) => (state.unit === 'm3'
   ? `${nfM3Tick.format(v / 1000)} m³`
   : `${(v < 10 ? nf1 : nf0).format(v)} L`);  // 2.5 L, not "3 L"
@@ -261,7 +262,7 @@ function renderRecent(rows) {
   const cell = (ch, field) => sortChannels(ch.map((c) => c.channel)).map((name) => {
     const c = ch.find((x) => x.channel === name);
     const v = c[field];
-    return `<span class="pair">${swatch(name)}${field === 'pulses' ? fmtCount(v) : v == null ? '–' : fmtL(v)}</span>`;
+    return `<span class="pair">${swatch(name)}${field === 'pulses' ? fmtCount(v) : v == null ? '–' : `<span class="both">${fmtL(v)}<span class="muted">${fmtM3(v)}</span></span>`}</span>`;
   }).join('');
   $('recent').innerHTML = `<table>
     <thead><tr><th>Time</th><th>Meter</th><th>Totals</th><th>Counter (7111)</th><th>Used since previous</th></tr></thead>
