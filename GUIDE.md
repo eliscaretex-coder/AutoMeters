@@ -132,6 +132,8 @@ The page in `docs/` shows every meter grouped by type (washing machines, boiler,
 
 **Usage by time** (button at the top) shows what every meter used on a chosen day between two times, and how long each machine was running. A value marked ≈ is an estimate: part of a reading falls outside the chosen times.
 
+**Machine running** on washers 1, 4 and 7 comes from the motor, which also turns briefly while the machine is loaded and unloaded. The page shows signals under 2 minutes on those washers as stopped, and a new cycle as running once it has lasted 2 minutes. The database keeps every signal. The washers and the time are `MOTOR_SIGNAL_WASHERS` and `MOTOR_MIN_RUN_MIN` in `docs/assets/config.js`.
+
 ---
 
 ## 6. Common problems

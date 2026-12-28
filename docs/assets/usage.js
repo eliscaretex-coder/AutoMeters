@@ -8,6 +8,7 @@
 // - As in the rest of the page, a reading belongs to the day it arrived, so
 //   00:00 to 24:00 here is the same number as in the daily chart.
 import * as api from './api.js';
+import { machinePeriods } from './running.js';
 import { OFFLINE_AFTER_MIN, TIME_ZONE } from './config.js';
 import {
   KIND_ORDER, KIND_LABEL, chRank, swatch, esc, dayKey, addDays, dayStart, hmFmt, fmtNoYear, nfL, nfM3, num, decimalMark, copyText,
@@ -53,7 +54,7 @@ export async function computeUsage({ from, to }) {
   const [totals, readings, periods] = await Promise.all([
     api.latestTotals(ids),
     api.readingsCovering({ ids, since: iso(from), until: iso(to), dayEnd: dayStart(addDays(dayKey(new Date(to - 1)), 1)).toISOString() }),
-    api.machinePeriods({ ids, since: iso(from), until: iso(to) }).catch(() => []),  // no machine-running SQL yet
+    machinePeriods({ devices, since: iso(from), until: iso(to) }).catch(() => []),  // no machine-running SQL yet
   ]);
   const stop = Math.min(to, Date.now());
   const channels = [...new Set([...totals, ...readings].map((r) => r.channel))].sort((a, b) => chRank(a) - chRank(b) || a.localeCompare(b));

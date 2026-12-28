@@ -79,6 +79,10 @@ export const machinePeriods = ({ ids, since, until }) =>
 export const currentRun = () =>
   get('machine_periods', { select: 'device_id,state,started_at', ended_at: 'is.null' });
 
+// The last periods of one machine, newest first.
+export const lastPeriods = ({ deviceId, limit = 100 }) =>
+  get('machine_periods', { select: 'device_id,state,started_at,ended_at', device_id: `eq.${deviceId}`, order: 'started_at.desc', limit });
+
 // Every reading per meter input in [since, until) (ISO times), oldest first,
 // with the usage since the previous reading (used_l). For the weekly CSV.
 export const readingsBetween = ({ ids, since, until }) =>
