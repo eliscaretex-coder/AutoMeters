@@ -9,7 +9,9 @@
 //  tells when the machine is working. Each change (start / stop) is sent to
 //  the gateway at once, with the time it happened, so the web page can show
 //  when the machine ran and when it stood still. A change the gateway did not
-//  confirm is kept (up to 16) and goes with the next send.
+//  confirm is kept (up to 16) and goes with the next send. When the signal is
+//  the motor, "Ignore activations shorter than (s)" drops the brief turns
+//  while it is loaded and unloaded (see run_filter.h).
 //
 //  Power: "Always on" (default) for units fed from the machine's 5 V. Every
 //  pin can be used, the readings go out every "Send every (min)" and a short
@@ -41,7 +43,7 @@
 //
 //  Pins (contacts to GND, internal pull-up, through a 1N4148 diode to the 7111):
 //    Cold = D0 (GPIO0), Warm = D1 (GPIO1), Hot = D2 (GPIO2)
-//    Machine running = D3 (GPIO21): dry relay contact between D3 and GND (no 5 V!)
+//    Machine running = D10 (GPIO18): dry relay contact between D10 and GND (no 5 V!)
 //    Battery voltage: 2 x 1 MOhm divider from BAT+ to the MTMS pad (GPIO4).
 //  Only GPIO0-7 can wake the ESP32-C6 from deep sleep, so in "Battery" mode
 //  every input must be on D0, D1, D2 or the MTDI/MTCK/MTDO pads underneath.
@@ -62,11 +64,12 @@
 #include <esp_wifi.h>
 #include <Update.h>
 
-#define FW_VERSION "3.3.1-c6"
+#define FW_VERSION "3.4.0-c6"
 
 #if __has_include("secrets.h")
 #include "secrets.h"
 #endif
+#include "run_filter.h"
 #include "espnow_link.h"   // after secrets.h, which may set MESH_KEY
 // ----------------------------------------------------------------------------
 // Board pins (XIAO ESP32-C6)
@@ -93,8 +96,9 @@ static const uint8_t DEFAULT_PINS[NUM_CH] = {0, 1, 2};
 static const uint8_t RUN_PINS[] = {0, 1, 2, 5, 6, 7, 21, 22, 23, 16, 17, 19, 20, 18};
 static const char *RUN_PIN_LABELS[] = {"D0", "D1", "D2", "MTDI pad (G5)", "MTCK pad (G6)", "MTDO pad (G7)",
                                        "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10"};
-static const uint8_t DEFAULT_RUN_PIN = 21;  // D3
+static const uint8_t DEFAULT_RUN_PIN = 18;  // D10
 static const uint16_t RUN_FILTER_MIN_MS = 20, RUN_FILTER_MAX_MS = 10000;
+static const uint16_t RUN_MIN_ON_MAX_S = 3600;
 static const uint32_t RUN_SEND_GAP_MS = 3000;  // at most one immediate send per 3 s while awake
 static const uint32_t ALIVE_EVERY_MS = 60000;  // Always on: "still here" to the gateway (detects the machine switched off)
 
@@ -138,6 +142,7 @@ struct Config {
   uint8_t runPin;
   bool runActiveLow;   // true: running when the pin is pulled to GND (optocoupler / contact closed)
   uint16_t runFilterMs;// the input must hold a new level this long to count
+  uint16_t runMinOnS;  // activations shorter than this are ignored (0 = count all; Always on mode only)
   bool extAntenna;     // antenna on the U.FL connector instead of the built-in one
 } cfg;
 
@@ -165,10 +170,12 @@ static void loadConfig() {
   cfg.runPin = prefs.getUChar("rpin", DEFAULT_RUN_PIN);
   cfg.runActiveLow = prefs.getBool("rlow", true);
   cfg.runFilterMs = prefs.getUShort("rflt", 1000);
+  cfg.runMinOnS = prefs.getUShort("rmin", 0);
   cfg.extAntenna = prefs.getBool("ant", false);
   prefs.end();
   if (cfg.runFilterMs < RUN_FILTER_MIN_MS) cfg.runFilterMs = RUN_FILTER_MIN_MS;
   if (cfg.runFilterMs > RUN_FILTER_MAX_MS) cfg.runFilterMs = RUN_FILTER_MAX_MS;
+  if (cfg.runMinOnS > RUN_MIN_ON_MAX_S) cfg.runMinOnS = RUN_MIN_ON_MAX_S;
   if (cfg.intervalMin < 1) cfg.intervalMin = 1;
   if (cfg.debounceMs < 2) cfg.debounceMs = 2;
   if (cfg.debounceMs > 500) cfg.debounceMs = 500;
@@ -196,6 +203,7 @@ static void saveConfig() {
   prefs.putUChar("rpin", cfg.runPin);
   prefs.putBool("rlow", cfg.runActiveLow);
   prefs.putUShort("rflt", cfg.runFilterMs);
+  prefs.putUShort("rmin", cfg.runMinOnS);
   prefs.putBool("ant", cfg.extAntenna);
   prefs.end();
 }
@@ -262,12 +270,9 @@ struct RunState {
   bool en;
   gpio_num_t pin;
   bool activeLow;
-  uint8_t on;          // accepted state (1 = running)
-  uint32_t run;        // consecutive ms at the other state
-  uint32_t changeT;    // clock (s) when the other state was first seen
+  RunFilter f;         // f.on = accepted state (1 = running)
 };
 static RunState rs = {};
-static volatile uint16_t g_runFilter = 1000;
 static volatile bool g_runChanged = false;   // a change is waiting to be sent
 static portMUX_TYPE runMux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -307,17 +312,8 @@ static void dropRunEvents(uint32_t n) {
 
 static void tickRun() {
   if (!rs.en) return;
-  uint8_t v = runRaw();
-  if (v != rs.on) {  // rs.on is 0 or 1
-    if (rs.run == 0) rs.changeT = (uint32_t)time(nullptr);
-    if (++rs.run >= g_runFilter) {
-      rs.on = v;
-      rs.run = 0;
-      pushRunEvent(v, rs.changeT);
-    }
-  } else {
-    rs.run = 0;
-  }
+  uint32_t at;
+  if (runFilterTick(rs.f, runRaw(), (uint32_t)time(nullptr), &at)) pushRunEvent(rs.f.on, at);
 }
 
 static void tickOnce() {
@@ -405,9 +401,10 @@ static void setupInputs() {
   rs.en = cfg.runEnabled && runPinOk(cfg.runPin, cfg.power);
   rs.pin = (gpio_num_t)cfg.runPin;
   rs.activeLow = cfg.runActiveLow;
-  rs.on = rtcRunOn;
-  rs.run = 0;
-  g_runFilter = cfg.runFilterMs;
+  rs.f.filterMs = cfg.runFilterMs;
+  // Deep sleep cannot time a start that waits, so battery mode counts every activation
+  rs.f.minOnMs = cfg.power == POWER_ALWAYS_ON ? cfg.runMinOnS * 1000UL : 0;
+  runFilterBegin(rs.f, rtcRunOn, false, (uint32_t)time(nullptr));
   if (rs.en) {
     gpio_hold_dis(rs.pin);
     // Closed-to-GND contact: pull-up. Signal that brings 3.3 V: pull-down, so an open wire reads "stopped".
@@ -536,7 +533,7 @@ static bool sendViaGateway(bool aliveOnly = false) {
   if (rtcPoweredOn) r.run |= LINK_POWERED_UP;
   if (aliveOnly) r.run |= LINK_ALIVE_ONLY;
   if (rs.en) {
-    r.run |= LINK_RUN_IN_USE | (rs.on ? LINK_RUN_ACTIVE : 0);
+    r.run |= LINK_RUN_IN_USE | (rs.f.on ? LINK_RUN_ACTIVE : 0);
     portENTER_CRITICAL(&runMux);
     r.nev = rtcEvCount < LINK_MAX_EV ? rtcEvCount : LINK_MAX_EV;
     memcpy(r.ev, rtcEv, sizeof(LinkRunEvent) * r.nev);
@@ -636,10 +633,10 @@ static void goToSleep() {
     gpio_pulldown_dis(st[i].pin);
     gpio_hold_en(st[i].pin);
   }
-  rtcRunOn = rs.on;
+  rtcRunOn = rs.f.on;
   if (rs.en) {
     // Wake when the input leaves the accepted state
-    uint8_t lvlNow = rs.activeLow ? !rs.on : rs.on;  // pin level of the accepted state
+    uint8_t lvlNow = rs.activeLow ? !rs.f.on : rs.f.on;  // pin level of the accepted state
     if (lvlNow) lowMask |= 1ULL << rs.pin;
     else highMask |= 1ULL << rs.pin;
     if (rs.activeLow) { gpio_pullup_en(rs.pin); gpio_pulldown_dis(rs.pin); }
@@ -698,7 +695,7 @@ static void handleWake(esp_sleep_wakeup_cause_t cause) {
   if (rs.en && cfg.runFilterMs + 200 > limit) limit = cfg.runFilterMs + 200;
   while (millis() - t0 < limit) {
     tickOnce();
-    bool busy = rs.en && rs.run;
+    bool busy = rs.en && rs.f.run;
     for (int i = 0; i < NUM_CH; i++) if (st[i].en && st[i].run) busy = true;
     quiet = busy ? 0 : quiet + 1;
     if (quiet >= cfg.debounceMs) break;
@@ -793,8 +790,9 @@ static void handleRoot() {
   if (rs.en) {
     int ri = runPinIndex(cfg.runPin);
     h += "<tr><td>Machine running</td><td>" + String(ri >= 0 ? RUN_PIN_LABELS[ri] : "?") + "</td><td>" +
-         (gpio_get_level(rs.pin) ? "open" : "closed") + "</td><td colspan='2'><b>" + (rs.on ? "RUNNING" : "stopped") +
-         "</b> &middot; " + String(rtcEvCount) + " change(s) to send</td></tr>";
+         (gpio_get_level(rs.pin) ? "open" : "closed") + "</td><td colspan='2'><b>" + (rs.f.on ? "RUNNING" : rs.f.level ? "on, waiting" : "stopped") +
+         "</b> &middot; " + String(rtcEvCount) + " change(s) to send" +
+         (rs.f.minOnMs ? " &middot; " + String(rs.f.ignored) + " short one(s) ignored" : String("")) + "</td></tr>";
   }
   float bv = batteryVolts();
   h += "</table><div class='muted'>Battery: " + (bv > 0 ? String(bv, 2) + " V" : String("no divider")) +
@@ -850,6 +848,10 @@ static void handleRoot() {
     h += opt(String(RUN_PINS[a]), String(RUN_PIN_LABELS[a]) + (pinAllowed(RUN_PINS[a]) ? "" : " (Always on only)"), cfg.runPin == RUN_PINS[a]);
   h += "</select></div><div><label>Filter (ms)</label><input name='rflt' type='number' min='" + String(RUN_FILTER_MIN_MS) +
        "' max='" + String(RUN_FILTER_MAX_MS) + "' value='" + String(cfg.runFilterMs) + "'></div></div>";
+  h += "<label>Ignore activations shorter than (s), 0 = count all (Always on only)</label><input name='rmin' type='number' min='0' max='" +
+       String(RUN_MIN_ON_MAX_S) + "' value='" + String(cfg.runMinOnS) + "'>";
+  h += "<div class='muted'>Use 120 when the signal is the motor, which also turns briefly while the machine is loaded and unloaded. "
+       "A start then shows after that time, with the time it really began.</div>";
   h += "<label>The machine is running when the input is</label><select name='rlow'>" +
        opt("1", "Closed to GND: relay contact between the pin and GND (internal pull-up)", cfg.runActiveLow) +
        opt("0", "At 3.3 V: a signal that brings 3.3 V (internal pull-down)", !cfg.runActiveLow) + "</select>";
@@ -912,6 +914,7 @@ static void handleSave() {
   n.runPin = (uint8_t)server.arg("rpin").toInt();
   n.runActiveLow = server.arg("rlow").toInt() != 0;
   n.runFilterMs = constrain(server.arg("rflt").toInt(), RUN_FILTER_MIN_MS, RUN_FILTER_MAX_MS);
+  n.runMinOnS = constrain(server.arg("rmin").toInt(), 0, RUN_MIN_ON_MAX_S);
   if (n.runEnabled) {
     if (runPinIndex(n.runPin) < 0) err += "Invalid pin for the running input. ";
     else if (!runPinOk(n.runPin, n.power)) err += "In Battery mode the running input must be on D0-D2 or a G5/G6/G7 pad (only these wake the chip). ";
@@ -1085,8 +1088,8 @@ void setup() {
   for (int i = 0; i < NUM_CH; i++) st[i].stable = st[i].en ? (gpio_get_level(st[i].pin) ? 1 : 0) : 1;
   if (rs.en) {
     // State at power-up (also marks that the reader was off before, e.g. no 5 V)
-    rs.on = runRaw();
-    pushRunEvent(rs.on | (rtcPoweredOn ? LINK_EV_POWERUP : 0), (uint32_t)time(nullptr));
+    runFilterBegin(rs.f, runRaw(), rtcPoweredOn, (uint32_t)time(nullptr));
+    pushRunEvent(rs.f.on | (rtcPoweredOn ? LINK_EV_POWERUP : 0), (uint32_t)time(nullptr));
     g_runChanged = false;  // goes with the first reading, 3 s after start-up
   }
   startTickTimer();
@@ -1112,7 +1115,7 @@ void setup() {
   else Serial.println("Battery: no divider on the MTMS pad");
   for (int i = 0; i < NUM_CH; i++)
     if (st[i].en) Serial.printf("%s on GPIO%d: contact %s\n", CH_NAMES[i], st[i].pin, st[i].stable ? "open" : "closed");
-  if (rs.en) Serial.printf("Machine running input on GPIO%d: %s\n", rs.pin, rs.on ? "RUNNING" : "stopped");
+  if (rs.en) Serial.printf("Machine running input on GPIO%d: %s\n", rs.pin, rs.f.on ? "RUNNING" : "stopped");
   testWindowStartMs = millis();
 }
 
@@ -1135,9 +1138,19 @@ void loop() {
     }
   }
   static uint8_t shownRun = 255;
-  if (rs.en && rs.on != shownRun) {
-    if (shownRun != 255) Serial.printf("Machine %s\n", rs.on ? "STARTED" : "STOPPED");
-    shownRun = rs.on;
+  if (rs.en && rs.f.on != shownRun) {
+    if (shownRun != 255) Serial.printf("Machine %s\n", rs.f.on ? "STARTED" : "STOPPED");
+    shownRun = rs.f.on;
+  }
+  static uint8_t shownLevel = 0;
+  if (rs.en && rs.f.level != shownLevel) {
+    shownLevel = rs.f.level;
+    if (shownLevel && !rs.f.on) Serial.printf("Machine signal on: counts if it lasts %u s\n", (unsigned)cfg.runMinOnS);
+  }
+  static uint32_t shownIgnored = 0;
+  if (rs.f.ignored != shownIgnored) {
+    shownIgnored = rs.f.ignored;
+    Serial.printf("Machine signal off after %.1f s: ignored (shorter than %u s)\n", rs.f.ignoredMs / 1000.0, (unsigned)cfg.runMinOnS);
   }
   if (!configMode) led(g_lastAnyPulseMs && millis() - g_lastAnyPulseMs < 150);
 

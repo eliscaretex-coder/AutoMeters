@@ -43,7 +43,7 @@ Power the Atom from a 5 V USB-C charger or from the 5V and GND pins. Mount it in
 
 ### Machine running signal (XIAO readers)
 
-A dry relay contact that closes while the machine runs goes straight between **D3** and **GND**
+A dry relay contact that closes while the machine runs goes straight between **D10** and **GND**
 of the XIAO (internal pull-up, no external voltage: the pins take 3.3 V at most). The XIAO sends
 each start and stop at once; the web page shows the periods in **During the day**. XIAOs fed
 from the machine's 5 V (Power mode "Always on") say "still here" to the Atom every minute, so a
@@ -51,6 +51,11 @@ machine switched off at the wall shows as **Switched off**, and after an Atom re
 its screen within a minute (the Atom also remembers its readers, so they show as "wait" meanwhile;
 "Battery" readers come back at their next send). Run
 `supabase/migrations/20261127000000_machine_running.sql` once in the SQL Editor for this.
+
+On washers 1, 4 and 7 the signal is the motor, which also turns briefly while the machine is loaded
+and unloaded. On those readers set **Ignore activations shorter than (s)** to **120** (XIAO firmware
+3.4.0 or newer): shorter activations are dropped, and a real cycle shows 2 minutes after it began,
+with its true start time. 0 counts every activation.
 
 ## 2. Supabase (once only, shared by all machines)
 
