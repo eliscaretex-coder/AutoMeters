@@ -14,23 +14,23 @@ import * as api from './api.js';
 const WEEKS_OFFERED = 12;
 const $ = (id) => document.getElementById(id);
 
-const KIND_ORDER = ['washer', 'boiler', 'canteen', 'other'];
-const KIND_LABEL = { washer: 'Washing machines', boiler: 'Boiler', canteen: 'Canteen', other: 'Other meters' };
+export const KIND_ORDER = ['washer', 'boiler', 'canteen', 'other'];
+export const KIND_LABEL = { washer: 'Washing machines', boiler: 'Boiler', canteen: 'Canteen', other: 'Other meters' };
 const CH_ORDER = ['Cold', 'Warm', 'Hot'];
-const chRank = (c) => { const i = CH_ORDER.indexOf(c); return i < 0 ? 99 : i; };
+export const chRank = (c) => { const i = CH_ORDER.indexOf(c); return i < 0 ? 99 : i; };
 const KNOWN = { Cold: '--cold', Warm: '--warm', Hot: '--hot' };
-const swatch = (name) => `<span class="swatch" style="background:var(${KNOWN[name] || '--water'})"></span>`;
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const swatch = (name) => `<span class="swatch" style="background:var(${KNOWN[name] || '--water'})"></span>`;
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // Calendar days as 'YYYY-MM-DD' keys (Irish dates)
-const dayKey = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE }).format(d);
+export const dayKey = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE }).format(d);
 const keyDate = (key) => new Date(`${key}T12:00:00Z`);
-const addDays = (key, n) => { const d = keyDate(key); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+export const addDays = (key, n) => { const d = keyDate(key); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const mondayOf = (key) => addDays(key, -((keyDate(key).getUTCDay() + 6) % 7));
 const thisMonday = () => mondayOf(dayKey(new Date()));
-const hmFmt = new Intl.DateTimeFormat('en-GB', { timeZone: TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+export const hmFmt = new Intl.DateTimeFormat('en-GB', { timeZone: TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 // The UTC instant of Irish midnight at the start of a day (00:00 or 23:00 UTC the day before)
-function dayStart(key) {
+export function dayStart(key) {
   for (const iso of [`${addDays(key, -1)}T23:00:00Z`, `${key}T00:00:00Z`]) {
     const d = new Date(iso);
     if (dayKey(d) === key && hmFmt.format(d) === '00:00') return d;
@@ -38,7 +38,7 @@ function dayStart(key) {
   return new Date(`${key}T00:00:00Z`);
 }
 const fmtShort = (key) => new Intl.DateTimeFormat('en-IE', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(keyDate(key));
-const fmtNoYear = (key) => new Intl.DateTimeFormat('en-IE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(keyDate(key));
+export const fmtNoYear = (key) => new Intl.DateTimeFormat('en-IE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(keyDate(key));
 const weekdayName = (key) => new Intl.DateTimeFormat('en-IE', { weekday: 'long', timeZone: 'UTC' }).format(keyDate(key));
 
 // ---------------------------------------------------------------------------
@@ -115,7 +115,7 @@ export async function computeWeek(monday) {
 // CSV: every day and the whole week, start / end / usage in L, m³ and counter
 // ---------------------------------------------------------------------------
 // Numbers without thousands separators: Excel reads them as numbers.
-const num = (v, dp) => (v == null || Number.isNaN(Number(v)) ? '' : String(Number(Number(v).toFixed(dp))));
+export const num = (v, dp) => (v == null || Number.isNaN(Number(v)) ? '' : String(Number(Number(v).toFixed(dp))));
 const cell = (v) => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
 
 export function weekCsv(w) {
@@ -148,10 +148,10 @@ let current = null;       // the week on screen
 let loading = 0;
 
 const DEC_KEY = 'autometers.decimal';
-const decimalMark = () => (localStorage.getItem(DEC_KEY) === ',' ? ',' : '.');
+export const decimalMark = () => (localStorage.getItem(DEC_KEY) === ',' ? ',' : '.');
 
-const nfL = new Intl.NumberFormat('en-IE', { maximumFractionDigits: 0 });
-const nfM3 = new Intl.NumberFormat('en-IE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+export const nfL = new Intl.NumberFormat('en-IE', { maximumFractionDigits: 0 });
+export const nfM3 = new Intl.NumberFormat('en-IE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const nfInt = new Intl.NumberFormat('en-IE', { maximumFractionDigits: 0, useGrouping: false });
 
 // The columns of the table: title, value for the copy (plain number), value on screen.
@@ -272,7 +272,7 @@ export function clearWeek() {
 // ---------------------------------------------------------------------------
 // Copying
 // ---------------------------------------------------------------------------
-async function copyText(text, what) {
+export async function copyText(text, what, msg = $('wk-msg')) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -285,7 +285,6 @@ async function copyText(text, what) {
     document.execCommand('copy');
     t.remove();
   }
-  const msg = $('wk-msg');
   msg.textContent = `Copied ${what}.`;
   clearTimeout(copyText.timer);
   copyText.timer = setTimeout(() => { msg.textContent = ''; }, 2500);

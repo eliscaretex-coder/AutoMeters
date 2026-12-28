@@ -128,6 +128,8 @@ The page asks for an e-mail and password first. Accounts are made in Supabase: *
 
 The page in `docs/` shows every meter grouped by type (washing machines, boiler, canteen) with its totals and today's usage, a daily chart for 7/30/90 days (all washing machines together, or any single meter: click its card) and the latest readings. **Download CSV** gives the readings of the chosen period, one row per meter input, ready for a pivot table in Excel. It refreshes every 5 minutes.
 
+**Usage by time** (button at the top) shows what every meter used on a chosen day between two times, and how long each machine was running. A value marked ≈ is an estimate: part of a reading falls outside the chosen times.
+
 ---
 
 ## 6. Common problems

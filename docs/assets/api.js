@@ -87,8 +87,25 @@ export const readingsBetween = ({ ids, since, until }) =>
     device_id: inIds(ids),
     created_at: `gte.${since}`,
     and: `(created_at.lt.${until})`,
-    order: 'created_at.asc,reading_id.asc',
+    order: 'created_at.asc,reading_id.asc,channel.asc',
   });
+
+// Every reading per meter input whose time (since_at to created_at) touches
+// [since, until), including the first one that arrived after it.
+export const readingsCovering = async ({ ids, since, until, dayEnd }) => {
+  const params = {
+    select: '*',
+    device_id: inIds(ids),
+    created_at: `gte.${since}`,
+    order: 'created_at.asc,reading_id.asc,channel.asc',
+  };
+  try {
+    return await getAll('channel_usage', { ...params, since_at: `lt.${until}` });
+  } catch (err) {
+    if (err.status !== 400) throw err;
+    return getAll('channel_usage', { ...params, and: `(created_at.lt.${dayEnd})` });  // no since_at column yet (older SQL)
+  }
+};
 
 // The last reading of one meter input before an ISO time (or undefined).
 export const lastReadingBefore = async ({ deviceId, channel, before }) =>
