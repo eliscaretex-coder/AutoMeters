@@ -62,4 +62,5 @@ Atom (firmware/) --HTTPS--> Supabase: rpc/submit_reading --> devices, readings, 
   stores the whole message in `readings.payload`, so it is kept even before it gets its own column.
 - New database changes: add a new file in `supabase/migrations/` (never edit one that was already run).
 - New page sections: `docs/assets/api.js` has the queries, `app.js` the rendering, `chart.js` the chart,
-  `week.js` the "Week close" table (every meter's week in L, m³ and counter, opened from the button at the top).
+  `week.js` the "Week close" table (every meter's week in L, m³ and counter, opened from the button at the top),
+  `usage.js` the "Usage by time" table (what every meter used on a day between two times).

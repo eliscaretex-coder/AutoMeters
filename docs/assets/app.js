@@ -3,6 +3,7 @@ import * as api from './api.js';
 import * as auth from './auth.js';
 import { renderStackedBars, renderDayLines } from './chart.js';
 import { loadWeek, showWeek, clearWeek } from './week.js';
+import { loadUsage, clearUsage } from './usage.js';
 
 // Known meter inputs, in a fixed order with fixed colors (same as the Atom screen).
 // Any other channel name (e.g. "Water" on the boiler or canteen meter) uses --water.
@@ -469,7 +470,7 @@ async function load({ force = false, week = true } = {}) {
     renderWeekly(daily, channels);
     renderRecent(recent);
     loadDay();
-    if (week) loadWeek({ force });
+    if (week) { loadWeek({ force }); loadUsage(); }
     notice('');
     $('updated').textContent = dtFmt.format(new Date());
   } catch (err) {
@@ -647,6 +648,7 @@ auth.onChange((s) => {
   if (!s) {
     state.devices = [];
     clearWeek();
+    clearUsage();
     ['devices', 'chart', 'daily-table', 'day-chart', 'day-table', 'weekly', 'recent'].forEach((id) => { $(id).innerHTML = ''; });
     showAuth();
   }

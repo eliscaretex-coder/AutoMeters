@@ -47,7 +47,8 @@
 
     <div class="toolbar">
       <button type="button" id="wk-open" class="primary" aria-expanded="false" aria-controls="week-close">Week close</button>
-      <span class="muted small">Every meter's week (L, m³, counter), ready to copy into the spreadsheet</span>
+      <button type="button" id="ut-open" class="primary" aria-expanded="false" aria-controls="usage-time">Usage by time</button>
+      <span class="muted small">Every meter's week, or what each one used on a day between two times</span>
       <span class="spacer"></span>
       <button type="button" id="refresh" class="ghost" title="Load the latest readings">Refresh</button>
     </div>
@@ -72,6 +73,23 @@
         <span id="wk-msg" class="wk-msg" role="status"></span></p>
       <div id="wk-table" class="table-wrap"></div>
       <div id="wk-totals" class="wk-totals small"></div>
+    </section>
+
+    <section id="usage-time" aria-labelledby="ut-title" class="panel" hidden>
+      <div class="panel-head">
+        <h2 id="ut-title">Usage by time</h2>
+        <button type="button" id="ut-close" class="link">Close</button>
+      </div>
+      <div class="wk-bar">
+        <label>Day <input type="date" id="ut-day"></label>
+        <label>From <input type="time" id="ut-from"></label>
+        <label>To <input type="time" id="ut-to"></label>
+        <button type="button" id="ut-all" class="ghost">Whole day</button>
+        <button type="button" id="ut-copy" class="primary">Copy table</button>
+      </div>
+      <p class="muted small"><span id="ut-range"></span> <span id="ut-msg" class="wk-msg" role="status"></span></p>
+      <div id="ut-table" class="table-wrap"></div>
+      <p class="muted small">≈ means part of a reading falls outside the chosen times, so that part is an estimate. If "To" is earlier than "From", it ends on the next day.</p>
     </section>
 
     <section aria-labelledby="h-devices">

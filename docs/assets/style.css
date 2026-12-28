@@ -215,7 +215,7 @@ button.primary { background: var(--accent); color: #fff; border-color: var(--acc
 table.wk td.copyable, table.wk th.copyable { cursor: copy; }
 table.wk td.copyable:hover { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 table.wk th.copyable:hover { color: var(--accent); }
-table.wk tr.group-start td { border-top: 2px solid var(--axis); }
+table.wk tr.group-start td, #ut-table tr.group-start td { border-top: 2px solid var(--axis); }
 table.wk .inlet { color: var(--ink); }
 @keyframes copied { from { background: color-mix(in srgb, var(--ok) 35%, transparent); } to { background: transparent; } }
 table.wk .flash { animation: copied 0.9s ease-out; }
@@ -235,3 +235,12 @@ details.raw > summary h2 { display: inline; }
 details.raw[open] > summary { margin-bottom: 8px; }
 details.raw #export { margin-top: 10px; }
 @media (max-width: 560px) { .wk-bar .wk-dec { margin-left: 0; } }
+
+/* Usage by time */
+#usage-time { border-color: var(--accent); }
+#usage-time[hidden] { display: none; }
+#ut-open.active { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+.wk-bar input { font: inherit; font-size: 15px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; min-height: 36px; }
+#ut-table { margin: 8px 0; }
+.ut-total td { font-weight: 600; background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.ut-note { font-size: 12px; color: var(--warn); white-space: normal; max-width: 320px; }
