@@ -62,6 +62,25 @@
         <label>Week (Monday to Sunday)
           <select id="wk-week"></select>
         </label>
+        <div class="seg" role="group" aria-label="What to show for the week">
+          <button type="button" data-wk-view="sheet" aria-pressed="true" title="The counters on Monday morning, in the order of the spreadsheet">Spreadsheet</button>
+          <button type="button" data-wk-view="usage" aria-pressed="false" title="What every meter used from Monday to Sunday">Usage</button>
+        </div>
+      </div>
+      <div id="wk-sheet">
+      <div class="wk-bar">
+        <label>Monday reading at <input type="time" id="sh-time"></label>
+        <button type="button" id="sh-copy" class="primary">Copy column</button>
+      </div>
+      <p class="muted small"><span id="sh-range"></span> <span id="sh-msg" class="wk-msg" role="status"></span></p>
+      <p id="sh-local" class="small sh-warn" hidden>Typed values are saved only in this browser until the file <code>20261228000000_sheet_values.sql</code> is run in Supabase.</p>
+      <div id="sh-table" class="table-wrap"></div>
+      <h3 class="group">Mains compared with Boiler + Canteen (m³)</h3>
+      <div id="sh-compare" class="table-wrap"></div>
+      <p class="muted small">Difference = Mains − (Boiler + Canteen). Above zero: water that went through neither meter. More than 10% is marked.</p>
+      </div>
+      <div id="wk-usage" hidden>
+      <div class="wk-bar">
         <button type="button" id="wk-copy" class="primary">Copy table</button>
         <button type="button" id="wk-csv" class="ghost" title="The same week day by day: start, end and usage per day in L, m³ and counter">Download CSV (per day)</button>
         <label class="wk-dec">Decimal mark when copying
@@ -72,6 +91,7 @@
         <span id="wk-msg" class="wk-msg" role="status"></span></p>
       <div id="wk-table" class="table-wrap"></div>
       <div id="wk-totals" class="wk-totals small"></div>
+      </div>
     </section>
 
     <section aria-labelledby="h-devices">
