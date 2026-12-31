@@ -113,7 +113,7 @@ export const readingsCovering = async ({ ids, since, until, dayEnd }) => {
 
 // The last reading of one meter input before an ISO time (or undefined).
 export const lastReadingBefore = async ({ deviceId, channel, before }) =>
-  (await get('reading_channels', {
+  (await get('channel_usage', {
     select: 'created_at,litres,pulses',
     device_id: `eq.${deviceId}`,
     channel: `eq.${channel}`,
